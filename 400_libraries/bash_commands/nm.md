@@ -1,4 +1,5 @@
 # Name(nm)
+
 ### Example:
 ```Bash
 nm -s -C build/libnumbers.a
@@ -6,7 +7,15 @@ nm -s -C build/libnumbers.a
 |Command: |Meaning: | Behavior: |
 |:--------|:--------|:--------|
 | `-C` |decode|demangle processed symbo names|
-| `-s` |symbol|write or update the archives symbol index.|
+| `-g` |symbol|	Display external symbols only|
+| `-u` |symbol| Display undefined symbols only|
+| `-U` |symbol|	Display defined symbols only|
+| `-D` |symbol|	Display dynamic symbols|
+| `-s` |symbol| write or update the archives symbol index.|
+| `-S` |symbol| Display symbol sizes|
+| `-n` |symbol| Sort numerically by symbol value|
+| `-s` |symbol| Display archive symbol index|
+| `-A` |symbol|	Prefix each symbol with its filename|
 
 ## nm --help
 ```text
@@ -57,4 +66,103 @@ Usage: nm [option(s)] [file(s)]
   -V, --version          Display this program's version number
 nm: supported targets: elf64-x86-64 elf32-i386 elf32-iamcu elf32-x86-64 pei-i386 pe-x86-64 pei-x86-64 elf64-l1om elf64-k1om elf64-little elf64-big elf32-little elf32-big pe-bigobj-x86-64 pe-i386 srec symbolsrec verilog tekhex binary ihex plugin
 Report bugs to <https://sourceware.org/bugzilla/>.
+```  
+  
+### Legend:
+```text
+0000000000001143 T add(int, int)
+└──────────────┘ │ └───────────┘
+   Symbol value  │  Symbol name
+                 │
+             Symbol type
 ```
+- Uppercase indicates a global (external) symbol.
+- Lowercase indicates a local symbol.  
+  
+---
+## Common ELF sections
+### T / t
+#### .text
+
+Executable machine instructions
+
+Function definitions  
+  
+---
+### D / d
+#### .data
+
+#### Initialized writable data
+```C
+int number = 25;
+
+static int another_number = 50;
+```
+Expected symbols:
+```text
+0000000000000000 D number
+0000000000000004 d another_number
+```
+---  
+  
+Global and static variables
+### R / r
+#### .rodata
+
+Read-only data
+
+Constants and string literals  
+```C
+const int number = 25;
+
+extern const int another_number = 50;
+```
+Expected symbols:
+```text
+0000000000000000 r number
+0000000000000004 R another_number
+```
+---
+### B / b
+#### .bss
+
+Zero-initialized storage  
+  
+Global and static variables  
+```C
+int number;
+
+static int another_number;
+
+int third_number = 0;
+```
+Expected symbols:
+```text
+0000000000000004 b another_number
+0000000000000000 B number
+0000000000000008 B third_number
+```
+  
+---
+### U
+#### Undefined
+
+A reference to a symbol whose definition is not contained within this file.
+
+Not a section of its own.  
+```C
+extern int number;
+
+int get_number()
+{
+    return number;
+}
+```
+Expected symbols:
+```text
+0000000000000000 T get_number()
+                 U number
+```
+---
+### T / t — Text
+The text section generally contains executable machine instructions.
