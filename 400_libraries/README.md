@@ -6,7 +6,10 @@
 |ar t `libname.a`	|List archive members|
 |ar tv `libname.a` |Verbose archive listing|
 |ar x `libname.a`	|Extract archive members|
-|nm -C `libname.a`	|Inspect symbols|
+|nm `libname.a`	    |          inspect -symtab symbols|
+|nm -C `libname.a`	|Demangle, inspect -symtab symbols|
+|nm -D `libname.a`	|          inspect -dynsym symbols|
+|nm -DC `libname.a`	|Demangle, inspect -dynsym symbols|
 |nm -s -C `libname.a`	|Inspect archive symbol index|
 |g++ `main.o` `libname.a` -o `main`	|Link against static library|
 |-Wl,-Map=main.map	|Generate linker map|

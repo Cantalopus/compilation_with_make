@@ -1,3 +1,8 @@
+# Read ELF file(readelf)  
+Example
+```Bash
+readelf -d build/main | grep NEEDED
+```
 ```text
 Usage: readelf <option(s)> elf-file(s)
  Display information about the contents of ELF format files

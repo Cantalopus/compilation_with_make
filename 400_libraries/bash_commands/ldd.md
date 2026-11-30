@@ -1,0 +1,20 @@
+# List Dynamic Dependencies(ldd)  
+  
+Example:
+```Bash
+ldd -v build/main
+```
+
+# ldd --help
+```text
+Usage: ldd [OPTION]... FILE...
+      --help              print this help and exit
+      --version           print version information and exit
+  -d, --data-relocs       process data relocations
+  -r, --function-relocs   process data and function relocations
+  -u, --unused            print unused direct dependencies
+  -v, --verbose           print all information
+
+For bug reporting instructions, please see:
+<https://bugs.launchpad.net/ubuntu/+source/glibc/+bugs>.
+```
