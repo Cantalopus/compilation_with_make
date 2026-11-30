@@ -1,3 +1,14 @@
+
+
+---
+---
+---
+---
+## **\*\*\*Notes in this section are incomplete and incorrect\*\*\***
+---
+---
+---
+---
 # Linking(Compiletime)
 ## Compile[ *.o ]  
 ### Construct our object files:
