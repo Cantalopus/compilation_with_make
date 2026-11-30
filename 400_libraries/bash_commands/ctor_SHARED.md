@@ -85,7 +85,6 @@ g++ build/main.o \
 |`$PLATFORM`|Processor platform string, such as x86_64| 
   
 ```Mermaid
-
 flowchart TD
     subgraph BUILD["Build Time"]
         A["main.o"] --> C["Linker"]
@@ -103,7 +102,6 @@ flowchart TD
         G --> H["Program execution"]
         F -->|No| I["Loading error"]
     end
-
 ```
 # Real Usage example:
 ```Bash
@@ -123,13 +121,13 @@ capts@Bob-Standby-PC:~/notes/make/compilation_with_make/400_libraries/02_shared_
         libc.so.6 => /lib/x86_64-linux-gnu/libc.so.6 (*x****************)
         /lib64/ld-linux-x86-64.so.2 (*x****************)
 capts@Bob-Standby-PC:~/notes/make/compilation_with_make/400_libraries/02_shared_libraries/02_linking_shared_libraries$ readelf -d build/main_rpath | grep -E 'NEEDED|RUNPATH|RPATH|ORIGIN'
- 0x0000000000000001 (NEEDED)             Shared library: [libnumbers.so]
- 0x0000000000000001 (NEEDED)             Shared library: [libc.so.6]
- 0x000000000000000f (RPATH)              Library rpath: [$ORIGIN/../../01_constructing_shared_libraries/build]
+ *x**************** (NEEDED)             Shared library: [libnumbers.so]
+ *x**************** (NEEDED)             Shared library: [libc.so.6]
+ *x**************** (RPATH)              Library rpath: [$ORIGIN/../../01_constructing_shared_libraries/build]
 capts@Bob-Standby-PC:~/notes/make/compilation_with_make/400_libraries/02_shared_libraries/02_linking_shared_libraries$ readelf -d build/main_origin | grep -E 'NEEDED|RUNPATH|RPATH|ORIGIN'
- 0x0000000000000001 (NEEDED)             Shared library: [libnumbers.so]
- 0x0000000000000001 (NEEDED)             Shared library: [libc.so.6]
- 0x000000000000001d (RUNPATH)            Library runpath: [$ORIGIN/../../01_constructing_shared_libraries/build]
+ *x**************** (NEEDED)             Shared library: [libnumbers.so]
+ *x**************** (NEEDED)             Shared library: [libc.so.6]
+ *x**************** (RUNPATH)            Library runpath: [$ORIGIN/../../01_constructing_shared_libraries/build]
 capts@Bob-Standby-PC:~/notes/make/compilation_with_make/400_libraries/02_shared_libraries/02_linking_shared_libraries$ LD_LIBRARY_PATH=./alternative/ build/main_origin
 capts@Bob-Standby-PC:~/notes/make/compilation_with_make/400_libraries/02_shared_libraries/02_linking_shared_libraries$ echo $?
 115
