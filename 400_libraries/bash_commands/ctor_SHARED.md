@@ -70,7 +70,7 @@ These programs perform different jobs in the process of building and running a p
 |`ld.so`	|Dynamic linker/loader — loads shared libraries and performs dynamic linking at runtime.|
 |`g++`	|Compiler driver — coordinates the compilation process, including invoking the build-time linker.|
 > This diagram shows the tools and their responsibilities. Notice that shared libraries participate during both linking and execution.
-```Mermaid
+```mermaid
 flowchart TD
     Driver("g++: compiler driver") -.->|invokes| Compile("Compiler and assembler")
     Driver -.->|invokes| Link("ld: link editor")
@@ -102,7 +102,7 @@ These options control how source files are processed or what properties the gene
 |`-fpie`	|Position Independent Executable|Similar to -fPIE, with potential target-specific differences.|
 |`-fvisibility=hidden`	|Symbol visibility|Makes symbols hidden by default, allowing explicit control over which symbols a library exports.|
 > Each command produces the file immediately below it. `-E`, uppercase `-S`, and `-c` select stopping points; `-o` names the output.
-```Mermaid
+```mermaid
 flowchart TD
     Source["main.cpp: C++ source"]
     Preprocessed["main.ii: preprocessed C++"]
@@ -121,7 +121,7 @@ g++ -S main.cpp -o main.s
 ```
 > That command performs preprocessing and compilation, then stops with assembly output.
 > The two arrows leaving g++ help explain why we use that same command for both compiling source files and linking existing object files.
-```Mermaid
+```mermaid
 flowchart TD
     Source["C++ source"] --> Compiler("Compilation and assembly with -c")
     Visibility["-fvisibility=hidden"] -.->|sets default visibility| Compiler
@@ -138,7 +138,7 @@ g++ -S main.cpp -o main.s
 ```
 > That command performs preprocessing and compilation, then stops with assembly output.
 > Here the useful relationship is between the kind of code generated during compilation and its typical use during linking. The object-file branches below assume compilation with `-c`.
-```Mermaid
+```mermaid
 flowchart TD
     Source["C++ source"] --> Compiler("Compilation and assembly with -c")
     Visibility["-fvisibility=hidden"] -.->|sets default visibility| Compiler
@@ -165,7 +165,7 @@ These options can be supplied directly to `g++` to configure the linking step. T
 |`-Wl,<options>`|	Forward to linker|	Passes comma-separated arguments directly to the linker.|
 |`-Xlinker <option>`|	Forward to linker|	Passes an individual argument directly to the linker.|
 > This diagram shows how options supplied to `g++` configure the linker invocation. Object files and selected libraries then become inputs to `ld`.
-```Mermaid
+```mermaid
 flowchart TD
     LibraryOptions["Library options: -L and -l"] -.-> Driver("g++: prepares link invocation")
     OutputOptions["Output and export options: -shared, -pie, -rdynamic, ..."] -.-> Driver
@@ -203,7 +203,7 @@ can be supplied through `g++`as:
 |`-Bdynamic`|		Allows shared libraries in subsequent `-l` searches, normally preferring them when available.|
 |`-z defs`|	Reports unresolved references from regular object files, even when constructing a shared library.|
 > The SONAME branch applies when building a shared library.
-```Mermaid
+```mermaid
 flowchart TD
     Path["-rpath supplies a runtime search path"] --> Mode{"Dynamic-tag mode"}
 
@@ -234,7 +234,7 @@ ELF means **Executable and Linkable Format**. Dynamic tags identify kinds of ent
 |`DT_SYMENT`	|Symbol entry size|	Size of an individual symbol table entry.|
 |`DT_NULL`	|Null entry|	Marks the end of the dynamic array.|
 > The surrounding box is useful here: it shows that these entries belong **inside the ELF file**. The linker writes them, and the dynamic linker reads them. This is a conceptual diagram of selected entries, rather than a byte layout.
-```Mermaid
+```mermaid
 flowchart TD
     Linker("Build-time linker")
 
@@ -263,7 +263,7 @@ These are named values supplied to build tools through their process environment
 |`LIBRARY_PATH`|	GCC driver|	Supplies additional library search directories during linking.|
 |`LD_RUN_PATH`|	GNU ld|	Supplies a runtime search path to embed when no explicit -rpath option is provided.|
 > This diagram highlights a distinction that can otherwise be confusing: when a variable is read and when its effects are used can be different.
-```Mermaid
+```mermaid
 flowchart TD
     LibraryPath["LIBRARY_PATH"] -.->|additional library directories| Driver("g++")
     Driver -.->|invokes| Linker("ld")
@@ -287,7 +287,7 @@ These variables influence the dynamic linker during program execution. They can 
 |`LD_DEBUG_OUTPUT`|	Dynamic linker|	Redirects dynamic linking diagnostics to files.|
 |`LD_AUDIT`|	Dynamic linker|	Loads shared objects that monitor dynamic linking events.|
 > The environment provides another input to the loader alongside the executable’s metadata. It can also enable diagnostic output during execution.
-```Mermaid
+```mermaid
 flowchart TD
     Environment["Environment supplied when launching ./main"] -.->|LD_* settings| Loader("Dynamic linker")
     ELF["Executable and its ELF metadata"] --> Loader
@@ -308,7 +308,7 @@ These are placeholders that the dynamic linker expands in supported strings, inc
 |$LIB|	`${LIB}`|	Architecture- and system-dependent library directory name.|
 |$PLATFORM|	`${PLATFORM}`|	Platform string supplied to the dynamic loader, when available.|
 > Here, $ORIGIN is expanded using the executable’s directory. For a shared library’s own `RUNPATH`, that library’s directory supplies the origin.
-```Mermaid
+```mermaid
 flowchart TD
     Exe["Executable: /opt/demo/bin/main"] -->|containing directory| Origin["$ORIGIN = /opt/demo/bin"]
 
@@ -351,7 +351,7 @@ g++ main.o -L./lib -lnumbers \
     -o bin/main
 ```
 > The dependency name and runtime search path are recorded separately.
-```Mermaid
+```mermaid
 flowchart TD
     Select["-L./lib -lnumbers"] --> Linker("Build-time linker")
     Path["-rpath=$ORIGIN/../lib with --enable-new-dtags"] --> Linker
@@ -382,7 +382,7 @@ Both entries specify runtime library search directories, but their precedence an
 |Applies to indirect dependencies|	Can|	No|
 |Recommended for new builds|	Generally no|	Yes|
 > Arrows mean **continue if not found**. This comparison assumes an executable’s direct dependencies, ordinary glibc/Linux execution, and dependency names without slashes.
-```Mermaid
+```mermaid
 flowchart TD
     subgraph Legacy["DT_RPATH present; DT_RUNPATH absent"]
         Rpath["DT_RPATH directories"] -->|if not found| EnvOld["LD_LIBRARY_PATH directories"]
@@ -414,7 +414,7 @@ These commands help examine build products and observe tool behavior. For exampl
 |`LD_DEBUG=bindings` ./\<`exe`\>|	Runtime symbol binding operations.|
 |`g++` `-###` ...|	Commands the compiler driver would invoke without executing them.|
 > This diagram separates examining recorded information from observing an execution.
-```Mermaid
+```mermaid
 flowchart TD
     ELF["ELF executable"] --> Inspect("readelf -d")
     Inspect --> Stored["Recorded dependencies and search paths"]
@@ -431,7 +431,7 @@ flowchart TD
 
 
   
-```Mermaid
+```mermaid
 flowchart TD
     subgraph BUILD["Build Time"]
         A["main.o"] --> C["Linker"]
