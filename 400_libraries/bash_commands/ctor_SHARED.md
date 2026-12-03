@@ -452,20 +452,20 @@ flowchart TD
 ```
 # RUNPATH behaivor example:
 ```Bash
-capts@Bob-Standby-PC:~$ mkdir alt-build
+:~$ mkdir alt-build
 
-capts@Bob-Standby-PC:~$ touch alt-build/add.cpp
+:~$ touch alt-build/add.cpp
 
-capts@Bob-Standby-PC:~$ g++ -fPIC -shared alt-build/add.cpp -o alt-build/libnumbers.so
+:~$ g++ -fPIC -shared alt-build/add.cpp -o alt-build/libnumbers.so
 
-capts@Bob-Standby-PC:~$ nm -DC alt-build/libnumbers.so 
+:~$ nm -DC alt-build/libnumbers.so 
                  w _ITM_deregisterTMCloneTable
                  w _ITM_registerTMCloneTable
 00000000000010f9 T add(int, int)
                  w __cxa_finalize
                  w __gmon_start__
 
-capts@Bob-Standby-PC:~$ nm -DC ../01_constructing_shared_libraries/build/libnumbers.so
+:~$ nm -DC ../01_constructing_shared_libraries/build/libnumbers.so
                  w _ITM_deregisterTMCloneTable
                  w _ITM_registerTMCloneTable
 00000000000010f9 T add(int, int)
@@ -474,43 +474,43 @@ capts@Bob-Standby-PC:~$ nm -DC ../01_constructing_shared_libraries/build/libnumb
                  w __cxa_finalize
                  w __gmon_start__
 
-capts@Bob-Standby-PC:~$ readelf -d ./build/main_origin | grep -E 'NEEDED|RPATH|RUNPATH|ORIGIN'
+:~$ readelf -d ./build/main_origin | grep -E 'NEEDED|RPATH|RUNPATH|ORIGIN'
  0x0000000000000001 (NEEDED)             Shared library: [libnumbers.so]
  0x0000000000000001 (NEEDED)             Shared library: [libc.so.6]
  0x000000000000001d (RUNPATH)            Library runpath: [$ORIGIN/../../01_constructing_shared_libraries/build]
 
-capts@Bob-Standby-PC:~$ ./build/main_origin
-capts@Bob-Standby-PC:~$ echo $?
+:~$ ./build/main_origin
+:~$ echo $?
 15
 
-capts@Bob-Standby-PC:~$ LD_LIBRARY_PATH=./alt-build ./build/main_origin 
-capts@Bob-Standby-PC:~$ echo $?
+:~$ LD_LIBRARY_PATH=./alt-build ./build/main_origin 
+:~$ echo $?
 115
 ```  
 # RPATH behaivor example:
 ```Bash
-capts@Bob-Standby-PC:~$ g++ build/main.o \
+:~$ g++ build/main.o \
 > -L../01_constructing_shared_libraries/build \
 > -lnumbers \
 > -Wl,--disable-new-dtags \
 > -Wl,-rpath,'$ORIGIN/../../01_constructing_shared_libraries/build' \
 > -o build/main_rpath
 
-capts@Bob-Standby-PC:~$ readelf -d build/main_origin | grep -E 'NEEDED|RPATH|RUNPATH|ORIGIN'
+:~$ readelf -d build/main_origin | grep -E 'NEEDED|RPATH|RUNPATH|ORIGIN'
  0x0000000000000001 (NEEDED)             Shared library: [libnumbers.so]
  0x0000000000000001 (NEEDED)             Shared library: [libc.so.6]
  0x000000000000001d (RUNPATH)            Library runpath: [$ORIGIN/../../01_constructing_shared_libraries/build]
 
-capts@Bob-Standby-PC:~$ readelf -d build/main_rpath | grep -E 'NEEDED|RPATH|RUNPATH|ORIGIN'
+:~$ readelf -d build/main_rpath | grep -E 'NEEDED|RPATH|RUNPATH|ORIGIN'
  0x0000000000000001 (NEEDED)             Shared library: [libnumbers.so]
  0x0000000000000001 (NEEDED)             Shared library: [libc.so.6]
  0x000000000000000f (RPATH)              Library rpath: [$ORIGIN/../../01_constructing_shared_libraries/build]
 
-capts@Bob-Standby-PC:~$ LD_LIBRARY_PATH=./alt-build ./build/main_origin
-capts@Bob-Standby-PC:~$ echo $?
+:~$ LD_LIBRARY_PATH=./alt-build ./build/main_origin
+:~$ echo $?
 115
 
-capts@Bob-Standby-PC:~$ LD_LIBRARY_PATH=./alt-build ./build/main_rpath
-capts@Bob-Standby-PC:~$ echo $?
+:~$ LD_LIBRARY_PATH=./alt-build ./build/main_rpath
+:~$ echo $?
 15
 ```
