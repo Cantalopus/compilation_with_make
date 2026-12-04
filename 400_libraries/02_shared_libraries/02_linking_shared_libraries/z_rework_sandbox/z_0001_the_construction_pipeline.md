@@ -385,4 +385,33 @@ flowchart TD
 |-L|	Linker|	Link time|
 |-l|	Linker|	Link time|
 |DT_NEEDED|	Dynamic loader|	Runtime|
-|LD_LIBRARY_PATH|	Dynamic loader|	Runtime|
+|LD_LIBRARY_PATH|	Dynamic loader|	Runtime|  
+  
+## What we sould consider before moving forward...  
+  
+Using LD_LIBRARY_PATH works, but it requires us to configure the environment separately from the executable.  
+  
+Wouldn't it be convenient if the executable itself contained information about where the dynamic loader should search for its shared libraries?  
+  
+That's precisely what **RPATH** and **RUNPATH** allow us to do.  
+
+## Methods used so far... 
+  
+|Method|	Scope|	Result|
+|:-|:-|:-|
+|LD_LIBRARY_PATH=... ./build/main|	Single command|	Success|
+|export LD_LIBRARY_PATH=...|	Current shell and its child processes|	Success|
+|unset LD_LIBRARY_PATH|	Variable removed|	Loading failure|  
+  
+Before removing the environment variable:
+```Bash
+libnumbers.so => ../z_01_constructing_shared_libraries/build/libnumbers.so
+```  
+  
+After unsetting the environment variable:
+```Bash
+libnumbers.so => not_found
+```
+Same executable. Same shared library. Different runtime environment.
+---
+# Embedded Runtime Search Paths
