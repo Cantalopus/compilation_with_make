@@ -127,3 +127,262 @@ build/libnumbers.so: ELF 64-bit LSB shared object, x86-64, version 1 (SYSV), dyn
 |`readelf -sW build/libnumbers.so`|	Display more detailed symbol table entries.|
 [see examples](z_0002_symtab_cmds.md)
 ---
+# Linking Our Binary
+Now that we've used the linker to build our shared library, we now need to link build/main.o and ../z_01.../build/libnumbers.so. We use:
+```Bash
+g++ build/main.o \
+    -L../01_constructing_shared_libraries/build \
+    -lnumbers \
+    -o build/main
+```
+|Option|	Meaning|
+|:-|:-|
+|`-L/path`|	Add a directory to the linker's library search paths|
+|`-lNAME`|	Link against a library named libNAME.so or libNAME.a|
+  
+### Inspecting our executable
+```Bash
+readelf -d build/main | grep -E 'NEEDED'
+```
+#### **Output:**
+```Bash
+ 0x0000000000000001 (NEEDED)      Shared library: [libnumbers.so]
+ 0x0000000000000001 (NEEDED)      Shared library: [libc.so.6]
+ ```
+ > important: Unlike our static library, the executable now records a dependency on an external shared library.
+
+We can also inspect its dependencies with:
+```Bash
+ldd build/main
+```
+#### **Output:**
+```Bash
+linux-vdso.so.1 (0x0000*********000)
+libnumbers.so => not found
+libc.so.6 => /lib/x86_64-linux-gnu/libc.so.6 (0x0000*******00000)
+/lib64/ld-linux-x86-64.so.2 (0x0000*********000)
+```
+> Importat: Notice, when **l**isting **d**ynamic-**d**ependancies(with `ldd build/main`), libnumbers.so lists dynamic-dependancies as **not found**
+
+It's important to understand:
+- -L tells the linker where to find a library during the build.
+- The dynamic loader needs to know where to find that library when the executable runs.
+
+### Running the executable:
+```Bash
+./build/main
+```
+#### **Output:**
+```Bash
+./build/main: error while loading shared libraries: libnumbers.so: cannot open shared object file: No such file or directory
+```
+> Important: We've successfully compiled and linked our executable, but we cannot run it because the dynamic loader cannot locate libnumbers.so.  
+  
+This introduces an important distiction between **link-time library searching** and **runtime library searching**.  
+  
+## Linker vs. dynamic loader
+Remember the command we used to construct the executable:
+```Bash
+g++ build/main.o \
+    -L../01_constructing_shared_libraries/build \
+    -lnumbers \
+    -o build/main
+```
+The `-L` option allowed the linker to locate `libnumbers.so` during the linking operation. However, `-L` **does not embed that search path into the resulting executable.  
+```mermaid
+
+flowchart TD
+    subgraph BUILD["Build Time"]
+        A["main.o"] --> C["Linker"]
+        B["libnumbers.so"] --> C
+        L["-L search path"] -.-> C
+        C --> D["Executable"]
+    end
+
+    subgraph RUNTIME["Runtime"]
+        D --> E["Dynamic Loader"]
+        E --> F{"Can locate libnumbers.so?"}
+        F -->|Yes| G["Execute program"]
+        F -->|No| H["Loading error"]
+    end
+
+    classDef success fill:#16a34a18,stroke:#16a34a
+    classDef failure fill:#dc262618,stroke:#dc2626
+    class G success
+    class H failure
+```  
+> Important: Our problem is occuring at runtime, **not** build time.  
+  
+Before fixing anything, let's examine what the linker actually recorded inside our executable.  
+```Bash
+readelf -d build/main | grep NEEDED
+```
+#### **Output:**
+```Bash
+0x0000000000000001 (NEEDED) Shared library: [libnumbers.so]
+0x0000000000000001 (NEEDED) Shared library: [libc.so.6]
+```  
+Notice that it records the library's name, not its location.  
+  
+Now we can **list dynamic dependancies** with `ldd`:
+```Bash
+ldd build/main
+```
+#### **Output:**
+```Bash
+linux-vdso.so.1 (0x0000*********000)
+libnumbers.so => not found
+libc.so.6 => /lib/x86_64-linux-gnu/libc.so.6 (0x0000*******00000)
+/lib64/ld-linux-x86-64.so.2 (0x0000*********000)
+```
+## Introducing `LD_LIBRARY_PATH`
+`LD_LIBRARY_PATH` is an **environment variable** that allows us to specify additional directories for the dynamic-loader to search.  
+  
+From our current working directory, we execute:
+```Bash
+LD_LIBRARY_PATH=../z_01_constructing_shared_libraries/build ./build/main; echo $?
+```
+#### **Output:**
+```Bash
+16
+```
+> Important: Notice that we aren't recompiling or relinking anything. We're using the exact same executable that failed prior.  
+>> We're simply providing the dynamic-loader with information that it didn't previously have.  
+  
+## We try running `./build/main` again:
+```Bash
+./build/main
+```
+#### **Output:**
+```Bash
+./build/main: error while loading shared libraries: libnumbers.so: cannot open shared object file: No such file or directory
+```
+## Scope of `LD_LIBRARY_PATH`  
+When we write:
+```Bash
+LD_LIBRARY_PATH=some_directory ./build/main
+```  
+The environment variable is supplied to that particular command. It does not permanently modify our current shell's environment.  
+  
+### **Experiment A** -- Temporary environment variable  
+```Bash
+LD_LIBRARY_PATH=../z_01_constructing_shared_libraries/build ./build/main
+
+echo "$LD_LIBRARY_PATH"
+```
+#### **Output:**
+```Bash
+   
+```
+This produces an empty line.
+  
+### **Experiment B** -- Exported environment variable
+```Bash
+export LD_LIBRARY_PATH=../z_01_constructing_shared_libraries/build
+```
+  
+Now, we inspect the variable:
+```Bash
+echo "$LD_LIBRARY_PATH"
+```
+#### **Output:**
+```Bash
+../z_01_constructing_shared_libraries/build
+```  
+  
+And now, we run:
+```Bash
+./build/main
+
+echo $?
+```
+#### **Output:**
+```Bash
+16
+```  
+  
+and again... 
+
+```Bash
+./build/main
+
+echo $?
+```
+#### **Output:**
+```Bash
+16
+```  
+  
+Now we can inspect our executable again using `ldd`:
+```Bash
+ldd build/main
+```
+> Remember: Before, when we inspected with `ldd`, before exporting our `LD_LIBRARY_PATH` environment variable, we got the output:
+>> linux-vdso.so.1 (0x0000\*\*\*\*\*\*\*\*\*000)  
+libnumbers.so => not found  
+libc.so.6 => /lib/x86_64-linux-gnu/libc.so.6 (0x0000\*\*\*\*\*\*\*00000)  
+/lib64/ld-linux-x86-64.so.2 (0x0000\*\*\*\*\*\*\*\*\*000)  
+
+Now when listing our dynamic dependencies(with `ldd`), we should get a different result.  
+
+Inspecting our executable's dynamic, run time, dependencies:
+```Bash
+ldd ./build/main
+```  
+#### **Output:**
+```bash
+ linux-vdso.so.1 (0x0000*********000)
+ libnumbers.so => ../z_01_constructing_shared_libraries/build/libnumbers.so (0x0000*********000)
+ libc.so.6 => /lib/x86_64-linux-gnu/libc.so.6 (0x0000*********000)
+ /lib64/ld-linux-x86-64.so.2 (0x0000*********000)
+``` 
+> Important: Using `export`, to export an environment variable, is still temporary. Meaning that when you close/reopen the terminal, your `export` variables will be wiped.  
+  
+### **Experiment C** -- Removing the environment variable
+To `unset` an environment variable, we use:
+```Bash
+unset LD_LIBRARY_PATH
+```
+Then run:
+```Bash
+./build/main
+ldd build/main
+```
+#### **Output:**
+```Bash
+./build/main: error while loading shared libraries: libnumbers.so: cannot open shared object file: No such file or directory
+```
+```Bash
+linux-vdso.so.1 (0x0000*********000)
+libnumbers.so => not found
+libc.so.6 => /lib/x86_64-linux-gnu/libc.so.6 (0x0000*******00000)
+/lib64/ld-linux-x86-64.so.2 (0x0000*********000)
+```
+## What we've established
+```mermaid
+
+flowchart TD
+    subgraph BUILD["Build Time"]
+        A["main.o"] --> C["Linker"]
+        B["libnumbers.so"] --> C
+        L["-L: Library search directory"] -.-> C
+        C --> D["Executable"]
+        D --> N["DT_NEEDED: libnumbers.so"]
+    end
+
+    subgraph RUN["Runtime"]
+        N --> E["Dynamic Loader"]
+        P["LD_LIBRARY_PATH"] -.-> E
+        E --> F{"Library located?"}
+        F -->|Yes| G["Load shared library"]
+        G --> H["Program execution"]
+        F -->|No| I["Loading error"]
+    end
+
+```  
+|Mechanism|	Used by|	When|
+|:-|:-|:-|
+|-L|	Linker|	Link time|
+|-l|	Linker|	Link time|
+|DT_NEEDED|	Dynamic loader|	Runtime|
+|LD_LIBRARY_PATH|	Dynamic loader|	Runtime|
