@@ -414,4 +414,200 @@ libnumbers.so => not_found
 ```
 Same executable. Same shared library. Different runtime environment.
 ---
-# Embedded Runtime Search Paths
+# Embedded Runtime Search Paths  
+We've established two ways of communicating with two different components:
+|Mechanism|	Component|	When|
+|:-|:-|:-|
+|-L|	Linker|	Link time|
+|LD_LIBRARY_PATH|	Dynamic loader|	Runtime|  
+  
+Now we're going to introduce a third mechanism: **embedding a runtime search path directly into the executable.**  
+  
+## Introducing `-rpath`
+Let's relink our executable, introducing one additional linker option. 
+```Bash
+g++ build/main.o \
+    -L../z_01_constructing_shared_libraries/build \
+    -lnumbers \
+    -Wl,-rpath,../z_01_constructing_shared_libraries/build \
+    -o build/main_runpath
+```
+### Breaking Down the new option
+```Bash
+-Wl,-rpath,../z_01_constructing_shared_libraries/build
+```
+|Component|	Meaning|
+|:-|:-|
+|-Wl,|	Pass arguments to the linker|
+|-rpath|	Embed a runtime library search path|
+|../01_constructing_shared_libraries/build|	Directory to search|  
+  
+> Notice: That we are specifying the same directory twice in our linking command, but for two entirely different purposes.  
+  
+```mermaid
+flowchart TD
+    A["Library directory"] --> B["-L"]
+    A --> C["-rpath"]
+    B --> D["Linker"]
+    D --> E["Locate library at link time"]
+    C --> F["Executable"]
+    F --> G["Embedded runtime search path"]
+    G --> H["Dynamic loader"]
+    H --> I["Locate library at runtime"]
+```  
+## Inspecting the embedded information
+We'll use `readelf` to compare our 2 executables.  
+  
+#### Original executable:
+```Bash
+readelf -d build/main | grep -E 'NEEDED|RPATH|RUNPATH'
+```
+#### **Output:**
+```Bash
+ 0x0000000000000001 (NEEDED)             Shared library: [libnumbers.so]
+ 0x0000000000000001 (NEEDED)             Shared library: [libc.so.6]
+ ```  
+   
+#### New executable:
+```Bash
+readelf -d build/main_runpath | grep -E 'NEEDED|RPATH|RUNPATH'
+```  
+#### **Output:**
+```Bash
+ 0x0000000000000001 (NEEDED)             Shared library: [libnumbers.so]
+ 0x0000000000000001 (NEEDED)             Shared library: [libc.so.6]
+ 0x000000000000001d (RUNPATH)            Library runpath: [../z_01_constructing_shared_libraries/build]
+ ```  
+   
+> Notice: That we used the option `-rpath`, but the resulting ELF entry is called `RUNPATH`.  
+>> That's not a mistake. There is a distinction between `RPATH` and `RUNPATH` that we'll investigate shortly.  
+
+## Testing the executables  
+We'll make sure our environment variable is still unset:
+```Bash
+unset LD_LIBRARY_PATH
+```  
+
+#### **Now we'll execute both programs:** 
+```Bash
+./build/main
+```
+#### **Output:**
+```Bash
+./build/main: error while loading shared libraries: libnumbers.so: cannot open shared object file: No such file or directory
+```
+#### **Now for build/main_runpath:**
+```Bash
+./build/main_runpath
+echo $?
+```
+#### **Output:**
+```Bash
+16
+```  
+  
+`./build/main_runpath` returns 16 without being required to set an environment variable.
+  
+## A potential problem... 
+There is something intentionally flawed about the runtime search path we've embedded.  
+  
+It's a **relative path**.  
+  
+Consider our directory structure:  
+```text
+z_rework_sandbox
+    ├── z_0001_the_construction_pipeline.md
+    ├── z_0002_symtab_cmds.md
+    ├── z_01_constructing_shared_libraries
+    │   ├── build
+    │   │   ├── add.o
+    │   │   ├── libnumbers.so
+    │   │   ├── multiply.o
+    │   │   └── subtract.o
+    │   └── src
+    │       ├── add.cpp
+    │       ├── main.cpp
+    │       ├── multiply.cpp
+    │       ├── numbers.h
+    │       └── subtract.cpp
+    └── z_02_linking_shared_libraries
+        ├── build
+        │   ├── main
+        │   ├── main.o
+        │   └── main_runpath
+        └── src
+            ├── main.cpp
+            └── numbers.h
+```  
+  
+Think about whether the embedded relative path is relative to:
+- The location of the executable.
+- The current working directory.  
+  
+This distinction will lead us directly into one of the most useful features of runtime library search paths:
+`$ORIGIN`.  
+  
+#### **Running from the build directory:**
+```Bash
+~/.../build$  
+  
+./main_runpath
+```
+#### **Output:**
+```Bash
+./main_runpath: error while loading shared libraries: libnumbers.so: cannot open shared object file: No such file or directory
+```  
+  
+Let's solve that problem using `$ORIGIN`.
+  
+## Introducing `$ORIGIN`  
+  
+`$ORIGIN` is a special token recognized by the dynamic loader. It expands to the directory containing the executable or shared object whose runtime search path is being evaluated.  
+  
+This allows us to specify a path relative to the **executable's location**, rather than the current working directory.  
+  
+Let's compare the two approaches.  
+  
+|**Runtime search path**| **Relative to**|
+|:-|:-|
+|../lib|	Current working directory|
+|$ORIGIN/../lib|	Executable's directory (when embedded in the executable)|
+|/usr/local/lib|	Absolute filesystem location|  
+  
+#### Our current directory structure
+```text
+z_rework_sandbox
+    ├── z_0001_the_construction_pipeline.md
+    ├── z_0002_symtab_cmds.md
+    ├── z_01_constructing_shared_libraries
+    │   ├── build
+    │   │   ├── add.o
+    │   │   ├── libnumbers.so
+    │   │   ├── multiply.o
+    │   │   └── subtract.o
+    │   └── src
+    │       ├── add.cpp
+    │       ├── main.cpp
+    │       ├── multiply.cpp
+    │       ├── numbers.h
+    │       └── subtract.cpp
+    └── z_02_linking_shared_libraries
+        ├── build
+        │   ├── main
+        │   ├── main.o
+        │   └── main_runpath
+        └── src
+            ├── main.cpp
+            └── numbers.h
+```  
+  
+Since our executable resides inside `z_02_linking_shared_libraries/build/`, we need to travel **up two directories** before entering `z_01_constructing_shared_libraries/`.  
+```mermaid
+flowchart TD
+    A["$ORIGIN<br/>z_02_linking_shared_libraries/build"]
+    A -->|".."| B["z_02_linking_shared_libraries"]
+    B -->|".."| C["z_rework_sandbox"]
+    C --> D["z_01_constructing_shared_libraries"]
+    D --> E["build"]
+    E --> F["libnumbers.so"]
+```
