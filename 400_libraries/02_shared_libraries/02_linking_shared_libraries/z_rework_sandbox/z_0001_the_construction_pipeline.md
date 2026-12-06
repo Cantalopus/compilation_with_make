@@ -610,4 +610,467 @@ flowchart TD
     C --> D["z_01_constructing_shared_libraries"]
     D --> E["build"]
     E --> F["libnumbers.so"]
+```  
+ 
+## Linking with `$ORIGIN`
+Return to the root of `z_02_linking_shared_libraries/build/`. If still in `build/`.  
+  
+#### **Run:**
+```Bash
+g++ build/main.o \
+    -L../z_01_constructing_shared_libraries/build \
+    -lnumbers \
+    -Wl,-rpath,'$ORIGIN/../../z_01_constructing_shared_libraries/build' \
+    -o build/main_origin
+```  
+  
+> Important: Pay particular attention to the single quotes.
+>> '$ORIGIN/../../z_01_constructing_shared_libraries/build'
+>>> We don't want Bash to expand `$ORIGIN` as a shell variable. We want the literal characters `$ORIGIN` embedded into the executable so that the dynamic loader can expand them at runtime.  
+  
+## Inspecting the executable
+```Bash
+readelf -d build/main_origin | grep RUNPATH
 ```
+#### **Output:**
+```Bash
+ 0x000000000000001d (RUNPATH)            Library runpath: [$ORIGIN/../../z_01_constructing_shared_libraries/build]
+```  
+  
+> Notice: That `$ORIGIN` is preserved literally in the ELF file.  
+  
+## Testing from different working directories  
+  
+#### **Experiment A**-- Project directory
+```Bash
+./build/main_origin
+echo $?
+```  
+#### **Output:**
+```Bash
+16
+```  
+#### **Experiment B**-- run from Build directory `./build`
+```Bash
+cd build
+./main_origin
+echo $?
+```
+#### **Output:**
+```Bash
+16
+```  
+#### **Experiment C**-- run from Parent directory of both projects
+```Bash
+cd ../..  
+
+./z_02_linking_shared_libraries/build/main_origin
+echo $?
+```
+#### **Output:**
+```Bash
+16
+```  
+  
+All three return `16`.  
+  
+> Because $ORIGIN is evaluated at runtime, rather than being replaced with an absolute path at link time. We've effectively made our executable and its shared library relocatable as a directory structure.  
+  
+## RPATH vs. RUNPATH  
+We supplied the linker with:
+```Bash
+-Wl,-rpath,'$ORIGIN/../../z_01_constructing_shared_libraries/build'
+```
+But `readelf` reported:
+```Bash
+0x000000000000001d (RUNPATH) Library runpath: [...]
+```  
+Why did we specify `rpath` but end up with `RUNPATH`?  
+  
+There are actually two distinct entries that can be stored in the dynamic section of an ELF file.  
+  
+|**ELF dynamic tag**|	**Description**|
+|:-|:-|
+|DT_RPATH|	Older runtime library search mechanism|
+|DT_RUNPATH|	Newer runtime library search mechanism|  
+  
+Both provide directories for the dynamic loader to search, but there are some important behavioral differences.  
+  
+## Controlling which tag is generated  
+GNU `ld` provides the following options:  
+  
+|**Linker option**|	**Meaning**|
+|:-|:-|
+|--enable-new-dtags|	Enable newer dynamic tags, producing DT_RUNPATH when using -rpath|
+|--disable-new-dtags|	Disable newer dynamic tags, producing DT_RPATH when using -rpath|  
+  
+> The term **dtags** refers to dynamic tags -- entries in the ELF dynamic section  
+  
+We'll deliberately construct two executables so we can compare their behavior.  
+  
+From working directory `.../z_02_linking_shared_libraries/`
+  
+#### **Experiment A** -- Generate RPATH  
+```Bash
+g++ build/main.o \
+    -L../z_01_constructing_shared_libraries/build \
+    -lnumbers \
+    -Wl,--disable-new-dtags \
+    -Wl,-rpath,'$ORIGIN/../../z_01_constructing_shared_libraries/build' \
+    -o build/main_rpath
+```  
+  
+#### **Experiment B** -- Generate RUNPATH
+```Bash
+g++ build/main.o \
+    -L../z_01_constructing_shared_libraries/build \
+    -lnumbers \
+    -Wl,--enable-new-dtags \
+    -Wl,-rpath,'$ORIGIN/../../z_01_constructing_shared_libraries/build' \
+    -o build/main_runpath
+```
+  
+## Visualizing the linking operation
+```mermaid
+flowchart TD
+    A["Linker option: -rpath"] --> B{"New dynamic tags enabled?"}
+
+    B -->|"--disable-new-dtags"| C["DT_RPATH"]
+    B -->|"--enable-new-dtags"| D["DT_RUNPATH"]
+
+    C --> E["build/main_rpath"]
+    D --> F["build/main_runpath"]
+
+    E --> G["Dynamic loader"]
+    F --> G
+
+    G --> H["Runtime library search"]
+```  
+  
+## Inspecting the executables
+#### **Let's verify what the linker actually generated.**
+```Bash
+readelf -d build/main_rpath | grep -E 'NEEDED|RPATH|RUNPATH|ORIGIN'
+```
+#### **Output:**
+```Bash
+ 0x0000000000000001 (NEEDED)             Shared library: [libnumbers.so]
+ 0x0000000000000001 (NEEDED)             Shared library: [libc.so.6]
+ 0x000000000000000f (RPATH)              Library rpath: [$ORIGIN/../../z_01_constructing_shared_libraries/build]  
+ ```  
+   
+#### **Now, we'll verify RUNPATH.**
+```Bash
+readelf -d build/main_runpath | grep -E 'NEEDED|RPATH|RUNPATH|ORIGIN'
+```  
+  
+#### **Output:**
+```Bash
+ 0x0000000000000001 (NEEDED)             Shared library: [libnumbers.so]
+ 0x0000000000000001 (NEEDED)             Shared library: [libc.so.6]
+ 0x000000000000001d (RUNPATH)            Library runpath: [$ORIGIN/../../z_01_constructing_shared_libraries/build]
+ ```  
+   
+#### **Then run both:**
+```Bash
+unset LD_LIBRARY_PATH
+
+./build/main_rpath
+echo $?
+
+./build/main_runpath
+echo $?
+```  
+  
+#### **Output:**
+```Bash
+16
+16
+```  
+
+Both return 16.  
+
+## Why do we have two mechanisms?
+There are two primary behavioral difference that we'll investigate.  
+
+|**Behavior**|	**RPATH**|	**RUNPATH**|
+|:-|:-|:-|
+|Relative priority over LD_LIBRARY_PATH|	Higher|	Lower|
+|Applies to indirect library dependencies|	Yes, through inherited searching|	No|
+|Generally preferred in modern builds|	No|	Yes|
+|Supports $ORIGIN|	Yes|	Yes|  
+  
+This table describes the normal behavior of the Linux glibc dynamic loader, assuming ordinary execution and the respective tag being used alone.  
+  
+Rather than simply memorizing these differences, We'll **demonstrate them experimentally**.  
+  
+In our next experiment, we'll construct an alternative version of libnumbers.so that returns a different value from `add()`, We'll then use `LD_LIBRARY_PATH` to see whether we can overide the library selected by each executable.  
+  
+## Testing search priority
+  
+#### **Let's create our alternate library location:**
+```Bash
+mkdir build-alternative
+
+cp ../z_01_constructing_shared_libraries/build/libnumbers.so \
+    ./build-alternative/
+```
+  
+We now have two locations containing identical copies of `libnumbers.so`.  
+  
+```mermaid
+flowchart TD
+    A["main_rpath"] --> C["Dynamic loader"]
+    B["main_runpath"] --> C
+
+    D["Original libnumbers.so<br/>Embedded search path"] --> E{"Which library takes priority?"}
+    F["Alternate libnumbers.so<br/>LD_LIBRARY_PATH"] --> E
+
+    C --> E
+```  
+  
+#### **Experiment A** -- RPATH
+```Bash
+LD_LIBRARY_PATH="$PWD/build-alternative" ldd build/main_rpath
+```  
+  
+#### **Experiment B** -- RUNPATH
+```Bash
+LD_LIBRARY_PATH="$PWD/build-alternative" ldd build/main_runpath
+```  
+  
+Both executables now have two potential locations from which to load `libnumbers.so`:
+```mermaid
+
+flowchart TD
+    A["Executable"] --> B["Dynamic loader"]
+    B --> C{"Which search path takes precedence?"}
+
+    C --> D["Embedded runtime search path"]
+    C --> E["LD_LIBRARY_PATH"]
+
+    D --> F["z_01_constructing_shared_libraries/build/libnumbers.so"]
+    E --> G["build-alternative/libnumbers.so"]
+
+```  
+Remember, `$PWD` is a shell variable containing your current working directory, whereas `$ORIGIN` is a token interpreted by the dynamic loader.  
+  
+**Before running the commands, what do we expect will happen?  
+  
+|Executable	|Original library|	Alternative library|
+|:-|:-|:-|
+|main_rpath|	?|	?|
+|main_runpath|	?|	?|  
+  
+#### **Experiment A** -- RPATH **results:**
+```Bash
+LD_LIBRARY_PATH="$PWD/build-alternative" ldd build/main_rpath
+```  
+#### **Output:**
+```Bash
+linux-vdso.so.1 (0x0000757beaabc000)
+libnumbers.so => /home/.../build/libnumbers.s(0x0000757beaaaa000)
+libc.so.6 => /lib/x86_64-linux-gnu/libc.so.6(0x0000757bea800000)
+/lib64/ld-linux-x86-64.so.2 (0x0000757beaabe000)
+```
+> Notice: /build/libnumbers  
+  
+#### **Experiment B** -- RUNPATH **results:**
+```Bash
+LD_LIBRARY_PATH="$PWD/build-alternative" ldd build/main_runpath
+```  
+  
+#### **Output:**
+```Bash
+linux-vdso.so.1 (0x0000716c2f433000)
+libnumbers.so => /home/.../build-alternative/libnumbers.so (0x0000716c2f421000)
+libc.so.6 => /lib/x86_64-linux-gnu/libc.so.6 (0x0000716c2f000000)
+/lib64/ld-linux-x86-64.so.2 (0x0000716c2f435000)
+```  
+  
+> Notice: /build-alternative/libnumbers.so  
+  
+That's the behavioral differnce between `RPATH` and `RUNPATH`.  
+  
+> Important: The embedded path isn't actually modified or replaced by `LD_LIBRARY_PATH`. The difference is the order in which the dynamice loader searches those paths.  
+```mermaid
+flowchart TD
+    subgraph RPATH["main_rpath"]
+        direction TB
+        A["Dynamic Loader"] --> B["1. DT_RPATH"]
+        B -->|"Library found"| C["Original library selected"]
+        B -.->|"If not found"| D["2. LD_LIBRARY_PATH"]
+        D -->|"Library found"| E["Alternative library selected"]
+    end
+
+    subgraph RUNPATH["main_runpath"]
+        direction TB
+        F["Dynamic Loader"] --> G["1. LD_LIBRARY_PATH"]
+        G -->|"Library found"| H["Alternative library selected"]
+        G -.->|"If not found"| I["2. DT_RUNPATH"]
+        I -->|"Library found"| J["Original library selected"]
+    end
+
+    classDef embedded fill:#2563eb20,stroke:#2563eb
+    classDef environment fill:#d9770620,stroke:#d97706
+    classDef selected fill:#16a34a20,stroke:#16a34a,stroke-width:2px
+    classDef fallback fill:#64748b15,stroke:#64748b,stroke-dasharray:5 5
+
+    class B,I embedded
+    class D,G environment
+    class C,H selected
+    class E,J fallback
+```
+> Important: As we can see, when using `RPATH`, `LD_LIBRARY_PATH` is still searched only if a dynamic-tag `DT_RPATH` is not found. Using `DT_RUNPATH`, `LD_LIBRARY_PATH` is searched **BEFORE** the dynamic-tag `DT_RUNPATH` is read. So, the flags `--disable-new-dtags` and `--enable-new-dtags` will affect how the dynamic loader searches for an embedded path.  
+  
+## RUNPATH and fallback behavior  
+Before we move on to transitive library dependencies, let's finish our current experiment by investigating what happens when a higher-priority search path doesn't contain the required library.  
+  
+|Search priority|	Mechanism|	Directory|
+|:-|:-|:-|
+|1|	LD_LIBRARY_PATH|	Supplied through the environment|
+|2|	DT_RUNPATH|	$ORIGIN/../../z_01_constructing_shared_libraries/build|  
+  
+#### **Experiment A** -- Valid environment search path
+```Bash
+LD_LIBRARY_PATH="$PWD/build-alternative" ldd build/main_runpath
+```  
+  
+#### **Experiment B** -- Invalid environment search path
+```Bash
+LD_LIBRARY_PATH="$PWD/nonexistent_directory" ldd build/main_runpath
+```  
+  
+#### **Experiment C** -- No environment search path
+```Bash
+unset LD_LIBRARY_PATH
+
+ldd build/main_runpath
+```  
+  
+We haven't changed our executable or either copy of shared library.  
+
+### **Dynamic loader search procedure**
+This diagram illistrates the search procedure for an executable containing `DT_RUNPATH`.
+```mermaid
+flowchart TD
+    A["DT_NEEDED: libnumbers.so"] --> B["Search LD_LIBRARY_PATH"]
+
+    B --> C{"Library found?"}
+    C -->|Yes| LOAD["Load shared library"]
+    C -->|No| D["Search DT_RUNPATH"]
+
+    D --> E{"Library found?"}
+    E -->|Yes| LOAD
+    E -->|No| F["Search /etc/ld.so.cache"]
+
+    F --> G{"Library found?"}
+    G -->|Yes| LOAD
+    G -->|No| H["Search default system directories"]
+
+    H --> I{"Library found?"}
+    I -->|Yes| LOAD
+    I -->|No| ERROR["Shared library loading error"]
+
+    classDef search fill:#2563eb20,stroke:#2563eb
+    classDef decision fill:#d9770620,stroke:#d97706
+    classDef success fill:#16a34a20,stroke:#16a34a
+    classDef failure fill:#dc262620,stroke:#dc2626
+
+    class B,D,F,H search
+    class C,E,G,I decision
+    class LOAD success
+    class ERROR failure
+```  
+> This illustrates the normal search procedure on our Linux system for a named dependency when `RUNPATH` is present.  
+  
+#### **Question**
+Which library do you expect the loader to select in each experiment?
+|**Experiment**|**LD_LIBRARY_PATH**|**Expected result**|
+|:-|:-|:-|
+|A|	Valid directory|	?|
+|B|	Nonexistent directory|	?|
+|C|	Unset|	?|  
+Does LD_LIBRARY_PATH replace the embedded RUNPATH, or does it merely provide another directory to search before it?  
+  
+Remember what your `readelf` output showed:
+```text
+0x0000000000000001 (NEEDED) Shared library: [libnumbers.so]
+0x0000000000000001 (NEEDED) Shared library: [libc.so.6]
+0x000000000000001d (RUNPATH) Library runpath: [$ORIGIN/../../z_01_constructing_shared_libraries/build]
+ ```  
+|Search mechanism|	Directory|
+|:-|:-|
+|`LD_LIBRARY_PATH` (Experiment A)|	`build-alternative/`|
+|`DT_RUNPATH`|	`../../z_01_constructing_shared_libraries/build/` relative to `$ORIGIN`|  
+  
+Therefore, the expected results are:
+  
+|Experiment|	Mechanism that finds the library|	Library selected|
+|:-|:-|:-|
+A|	LD_LIBRARY_PATH|	Alternative|
+B|	DT_RUNPATH|	Original|
+C|	DT_RUNPATH|	Original|  
+  
+### Visualizing the three experiments(RUNPATH)
+```mermaid
+flowchart TD
+    subgraph A["Experiment A"]
+        direction TB
+        A1["LD_LIBRARY_PATH"] --> A2["build-alternative/"]
+        A2 -->|"Found"| A3["Alternative libnumbers.so"]
+    end
+
+    subgraph B["Experiment B"]
+        direction TB
+        B1["LD_LIBRARY_PATH"] --> B2["nonexistent_directory/"]
+        B2 -->|"Not found"| B3["DT_RUNPATH"]
+        B3 --> B4["Original libnumbers.so"]
+    end
+
+    subgraph C["Experiment C"]
+        direction TB
+        C1["LD_LIBRARY_PATH is unset"] --> C2["DT_RUNPATH"]
+        C2 --> C3["Original libnumbers.so"]
+    end
+
+    classDef env fill:#d9770620,stroke:#d97706
+    classDef runpath fill:#2563eb20,stroke:#2563eb
+    classDef found fill:#16a34a20,stroke:#16a34a
+    classDef missing fill:#dc262620,stroke:#dc2626
+
+    class A1,B1,C1 env
+    class B3,C2 runpath
+    class A3,B4,C3 found
+    class B2 missing
+```  
+> Important: **`LD_LIBRARY_PATH` does not replace `DT_RUNPATH'; it takes search priority over it**.  
+  
+### Let's verify  
+```Bash
+# Experiment A
+LD_LIBRARY_PATH="$PWD/build-alternative" ldd build/main_runpath
+
+# Experiment B
+LD_LIBRARY_PATH="$PWD/nonexistent_directory" ldd build/main_runpath
+
+# Experiment C
+unset LD_LIBRARY_PATH
+ldd build/main_runpath
+```  
+  
+#### **Experiment A - Output:**
+```Bash
+libnumbers.so => /home/.../build-alternative/libnumbers.so
+```
+#### **Experiment B - Output:**
+```Bash
+libnumbers.so => /home/.../build/libnumbers.so
+```
+#### **Experiment C - Output:**
+```Bash
+libnumbers.so => /home/.../build/libnumbers.so
+```  
+  
+
+  
