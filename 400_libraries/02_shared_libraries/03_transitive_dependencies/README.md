@@ -705,4 +705,214 @@ readelf -d build/lib/libnumbers.so | grep -E 'NEEDED|RPATH|RUNPATH|ORIGIN'
 ```Bash
  0x0000000000000001 (NEEDED)             Shared library: [liboperations.so]
  0x000000000000001d (RUNPATH)            Library runpath: [$ORIGIN]
+```  
+  
+#### Then test our previously failing executable:
+```Bash
+ldd build/bin/main_runpath
+
+./build/bin/main_runpath
+echo $?
+```  
+  
+#### **Output:**
+```Bash
+:~/$ ldd build/bin/main_runpath
+    linux-vdso.so.1 (0x000072e2d0e63000)
+    libnumbers.so => /home/.../build/bin/../lib/libnumbers.so (0x000072e2d0e51000)
+    libc.so.6 => /lib/x86_64-linux-gnu/libc.so.6 (0x000072e2d0c00000)
+    liboperations.so => /home/.../build/bin/../lib/liboperations.so (0x000072e2d0e41000)
+    /lib64/ld-linux-x86-64.so.2 (0x000072e2d0e65000)
+
+:~/$ ./build/bin/main_runpath
+:~/$ echo $?
+25
+```  
+  
+## Another look at $ORIGIN  
+`$ORIGIN` is not exclusive to executables. When used in an embedded runtime search path, **it expands to the directory containing the ELF object in which it appears**.  
+  
+**Our current directory structure illustrates this nicely:**  
+```text
+build/
+├── bin/
+│   └── main_runpath
+└── lib/
+    ├── libnumbers.so
+    └── liboperations.so
+```  
+  
+|ELF object|	$ORIGIN expands to|	Embedded RUNPATH|
+|:-|:-|:-|
+|main_runpath|	build/bin/|	$ORIGIN/../lib|
+|libnumbers.so|	build/lib/|	$ORIGIN|  
+> Notice: Both RUNPATH entries ultimately identify the same directory, but they reach it from different starting points  
+  
+## Independent runtime search paths  
+Here's a diagram worth examining:
+```mermaid
+flowchart TD
+    subgraph BIN["build/bin/"]
+        A["main_runpath"]
+        B["DT_RUNPATH: $ORIGIN/../lib"]
+        A --- B
+    end
+
+    subgraph LIB["build/lib/"]
+        C["libnumbers.so"]
+        D["DT_RUNPATH: $ORIGIN"]
+        E["liboperations.so"]
+        C --- D
+    end
+
+    A -->|"DT_NEEDED: libnumbers.so"| C
+    C -->|"DT_NEEDED: liboperations.so"| E
+
+    B -.->|"Search build/bin/../lib"| C
+    D -.->|"Search build/lib"| E
+
+    classDef executable fill:#2563eb20,stroke:#2563eb
+    classDef library fill:#16a34a20,stroke:#16a34a
+    classDef path fill:#d9770620,stroke:#d97706
+
+    class A executable
+    class C,E library
+    class B,D path
+```  
+The advantage of this arrangement is that `libnumbers.so` provides its own runtime search path rather than relying on one inherited from the executable.  
+  
+## Verifying our solution  
+
+#### After relinking `libnumbers.so` with its own RUNPATH, we'll run:  
+```Bash
+readelf -d build/lib/libnumbers.so | grep -E 'NEEDED|RPATH|RUNPATH|ORIGIN'
+```  
+  
+#### **Output:**
+```Bash
+ 0x0000000000000001 (NEEDED)       Shared library: [liboperations.so]
+ 0x000000000000001d (RUNPATH)      Library runpath: [$ORIGIN]
+```  
+  
+#### Then:
+```Bash
+unset LD_LIBRARY_PATH
+
+ldd build/bin/main_runpath
+
+./build/bin/main_runpath
+echo $?
+```  
+  
+#### **Output:**
+```Bash
+:~$ unset LD_LIBRARY_PATH
+:~$ ldd build/bin/main_runpath
+
+linux-vdso.so.1 (0x0000745b48b91000)
+libnumbers.so => /home/.../build/bin/../lib/libnumbers.so (0x0000745b48b7f000)
+libc.so.6 => /lib/x86_64-linux-gnu/libc.so.6 (0x0000745b48800000)
+liboperations.so => /home/.../build/bin/../lib/liboperations.so (0x0000745b48b6f000)
+/lib64/ld-linux-x86-64.so.2 (0x0000745b48b93000)
+
+:~$ ./build/bin/main_runpath
+:~$ echo $?
+25
+```  
+> **Notice:** Pay particular attention to the fact that we haven't relinked the executable. We've only relinked one of its shared library dependencies.  
+  
+That is another fundamental difference between static and shared libraries, and something we should explore further, now that we've verified the results.  
+  
+Let us reveiw what we've accomplished here:  
+  
+|**File**|**Recompiled?**|**Relinked?**|
+|:-|:-|:-|
+|`main_runpath`|	No|	No|
+|`main.o`|	No|	No|
+|`square.o`|	No|	No|
+|`multiply.o`|	No|	No|
+|`liboperations.so`|	No|	No|
+|`libnumbers.so`|	No|	Yes|  
+  
+We fixed the executable's runtime loading problem without modifying the executable itself.  
+  
+This leads us into another interesting characteristic of shared libraries.  
+  
+# Replacing shared libraries
+One of the practical advantages of shared libraries is that their implementations can be updated independently of the executables that use them, provided that binary compatibility is maintained.  
+  
+We can demonstrate this ourselves.  
+  
+## Our current implementation  
+Remember our 3 source files:  
+  
+#### **main.cpp**
+```C++
+int main()
+{
+    return square(5);
+}
+```  
+  
+#### **square.cpp**
+```C++
+int square(int a)
+{
+    return multiply(a, a);
+}
 ```
+  
+#### **multiply.cpp** 
+```C++
+int multiply(int a, int b)
+{
+    return a * b;
+}
+```  
+  
+Our current execution path looks like this:
+```mermaid
+flowchart TD
+    subgraph EXE["main_runpath"]
+        A["main()"]
+    end
+
+    subgraph NUM["libnumbers.so"]
+        B["square(5)"]
+    end
+
+    subgraph OPS["liboperations.so"]
+        C["multiply(5, 5)"]
+    end
+
+    A --> B
+    B --> C
+    C -->|"Returns 25"| B
+    B -->|"Returns 25"| A
+```  
+  
+## Establishing a basline  
+Befor changing anything, let's record the SHA-256 hashes of our three linked ELF files.  
+```Bash
+sha256sum \
+build/bin/main_runpath \
+build/lib/libnumbers.so \
+build/lib/liboperations.so \
+> build/before.sha256
+```  
+  
+#### Inspect the recorded hashes:
+```Bash
+cat build/before.sha256
+```  
+  
+#### **Output:**
+```Bash
+89131c9fb0d0de12bdf7a7d0c50f07664e785554aab593178b8c52a174d99412  build/bin/main_runpath
+112062430c6f80a190edaec4c91a249ae08865ffad2f72092e7c902327cfe2e4  build/lib/libnumbers.so
+8c8817e590d0c8c224219e38f563dc83de699843bfd0436e18fed1649545351d  build/lib/liboperations.so
+```  
+  
+> **We'll also commit to git right here: `git commit -m "build/before.sha256"`
+  
+## Modifying a shared library implementation
