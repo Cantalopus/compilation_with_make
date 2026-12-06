@@ -1,4 +1,16 @@
 # Transitive Shared Library Dependencies  
+```text
+03_transitive_dependencies/
+├── README.md
+├── build/
+│   ├── bin/
+│   └── lib/
+└── src/
+    ├── main.cpp
+    ├── square.cpp
+    ├── multiply.cpp
+    └── numbers.h
+```
 So far, our executable has depended directly on `libnumbers.so`.  
   
 Now we're going to construct a shared library that itself depends on another shared library.  
