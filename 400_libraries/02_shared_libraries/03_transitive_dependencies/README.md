@@ -913,6 +913,593 @@ cat build/before.sha256
 8c8817e590d0c8c224219e38f563dc83de699843bfd0436e18fed1649545351d  build/lib/liboperations.so
 ```  
   
+We'll use these later to prove which files have changed.
+  
 > **We'll also commit to git right here: `git commit -m "build/before.sha256"`
   
-## Modifying a shared library implementation
+## Modifying a shared library implementation  
+Changing only `multiply.cpp`:  
+  
+#### **multiply.cpp**
+```C++
+#include "numbers.h"
+
+int multiply(int a, int b)
+{
+    return a * b + 10;
+}
+```  
+  
+Obviously, this is no longer a mathematically correct implementation of multiplication. We're deliberately changing its behavior for demonstration purposes while preserving its function signature.  
+
+#### Recompiling its object file:  
+```Bash
+g++ -fPIC -c src/multiply.cpp -o build/multiply.o
+```  
+
+#### Relinking its shared library:
+```Bash
+g++ -shared build/multiply.o \
+    -o build/lib/liboperations.so
+```  
+  
+**We will not recompile or relink anything else.**    
+  
+Our build operation should look like this:  
+```mermaid
+flowchart TD
+    A["Modified multiply.cpp"]
+    A -->|"g++ -fPIC -c"| B["New multiply.o"]
+    B -->|"g++ -shared"| C["New liboperations.so"]
+
+    D["Existing main_runpath"]
+    E["Existing libnumbers.so"]
+
+    D -->|"Unchanged dependency"| E
+    E -->|"Unchanged dependency"| C
+
+    classDef changed fill:#d9770620,stroke:#d97706
+    classDef unchanged fill:#16a34a20,stroke:#16a34a
+
+    class A,B,C changed
+    class D,E unchanged
+```  
+  
+## Prediction question... 
+*This is an investigatory question, not a review question. We'll keep the question in mind as we move forward.*  
+  
+Having replace only `liboperations.so`, what do we expect will happen when we execute:
+```Bash
+./build/bin/main_runpath
+echo $?
+```  
+  
+#### **Output:**
+```Bash
+Which do we expect:
+- `25` -- the original behavior?
+- `35` -- the modified behavior?
+- A loading or symbol resolution error.  
+```
+   
+#### After running the executable, we can check our original hashes:  
+```Bash
+sha256sum -c build/before.sha256
+```  
+  
+#### **Output:**
+```Bash
+build/bin/main_runpath: OK
+build/lib/libnumbers.so: OK
+build/lib/liboperations.so: FAILED
+sha256sum: WARNING: 1 computed checksum did NOT match
+```  
+  
+This will give us direct evidence of which binaries have changed and which have remained untouched.  
+  
+> **Important:** This experiment helps us establish a practical reason for using shared libraries rather than static libraries, beyond simply understanding the mechanics of dynamic linking.  
+  
+#### **Checksum Output:**
+```Bash
+build/bin/main_runpath: OK
+build/lib/libnumbers.so: OK
+build/lib/liboperations.so: FAILED
+sha256sum: WARNING: 1 computed checksum did NOT match
+```  
+This is good and exactly what we wanted to establish with checksums.  
+  
+The `FAILED` message is expected in this case. It simply indicates that the current contents of `liboperations.so` no longer matches its original SHA-256 hash.  
+  
+|File|	Checksum|	Contents|
+|:-|:-|:-|
+|main_runpath|	OK|	Unchanged|
+|libnumbers.so|	OK|	Unchanged|
+|liboperations.so|	FAILED|	Modified|  
+  
+We've independently verified that neither the executable nor the intermediate shared library has been modified.  
+  
+## Comparing the execution behavior  
+Now let's see whether changing only `liboperations.so` has changed the behavior of our executable.  
+  
+```Bash
+./build/bin/main_runpath
+echo $?
+```  
+  
+#### **Output:**
+```Bash
+35
+```  
+  
+Remember, we changed the implementation of multiply() from:  
+```C++
+return a * b:
+```  
+  
+To:
+```C++
+return a * b + 10;
+```  
+  
+This diagram illustrates what we've done:
+```mermaid
+flowchart TD
+    subgraph BEFORE["Before library replacement"]
+        direction TB
+        A["main_runpath"] --> B["libnumbers.so"]
+        B --> C["liboperations.so"]
+        C --> D["5 * 5 = 25"]
+    end
+
+    subgraph AFTER["After library replacement"]
+        direction TB
+        E["main_runpath"] --> F["libnumbers.so"]
+        F --> G["Modified liboperations.so"]
+        G --> H["5 * 5 + 10 = 35"]
+    end
+
+    A -.-|"Identical checksum"| E
+    B -.-|"Identical checksum"| F
+    C -.-|"Different checksum"| G
+
+    classDef unchanged fill:#16a34a20,stroke:#16a34a
+    classDef changed fill:#d9770620,stroke:#d97706
+
+    class A,B,E,F unchanged
+    class G,H changed
+```  
+  
+## Why this matters  
+Imagine that instead of one executable, we had 100 different executables that depended on `liboperations.so`.  
+  
+We could potentially update the behavior of all 100 programs by replacing that single shared library, without recompiling or relinking any of those executables.  
+  
+That's one of the fundamental practical advantages of shared libraries.  
+  
+However, there is an important condition: **the replacement library must remain binary-compatible with its consumers.**  
+  
+That brings us toward two concepts we'll eventually need to understand:  
+  
+|**Term**| **Meaning**|
+|:-|:-|
+|API|	Application Programming Interface|
+|ABI|	Application Binary Interface|
+|||  
+We won't get into this quite yet.  
+  
+For now, We'll just be content in knowing that our executalbe returns `35`. The value returned from our modified `liboperations.so`.  
+  
+We've now demonstrated one of the fundemental advantages of shared libraries: **We can change a program's behavior without rebuilding the program itself.**  
+  
+Our checksums and exit statuses provide evidence of exactly that.  
+  
+|**File**|	**Contents changed?**|
+|:-|:-|
+|main_runpath|	No|
+|libnumbers.so|	No|
+|liboperations.so|	Yes|
+|Program exit status|	25 → 35|
+|||  
+However, we've been careful to change only the implementation of `multiply()`, not it's function signature.  
+  
+Let's investigate why that matters.  
+  
+## Changing the function signature  
+So far, we've preserved this signature:
+```C++
+int multiply(int a, int b);
+```  
+  
+We've changed what the function does, but not how other compiled code references it.  
+  
+#### Before changing anything else, we'll examin the mangled symbol names in our two libraries:  
+```Bash
+nm -D build/lib/libnumbers.so build/lib/liboperations.so
+```  
+  
+#### **Output:**
+```Bash
+
+build/lib/libnumbers.so:
+                 w _ITM_deregisterTMCloneTable
+                 w _ITM_registerTMCloneTable
+0000000000001119 T _Z6squarei
+                 U _Z8multiplyii
+                 w __cxa_finalize
+                 w __gmon_start__
+
+build/lib/liboperations.so:
+                 w _ITM_deregisterTMCloneTable
+                 w _ITM_registerTMCloneTable
+00000000000010f9 T _Z8multiplyii
+                 w __cxa_finalize
+                 w __gmon_start__
+```  
+  
+Remember that these are the actual symbol names used for symbol resolution, rather than the human-readable names produced through demangling(`-C`).  
+
+## Breaking binary compatibility  
+  
+#### Let's deliberately change the parameter types in multiply.cpp: 
+```C++
+#include "numbers.h"
+
+int multiply(long a, long b)
+{
+    return a * b + 10;
+}
+```  
+  
+**We'll leave `numbers.h`, `square.cpp`, and `main.cpp` unchanged.** We want to simulate replacing a library with an incompatible implementation while leaving its existing consumers untouched.  
+  
+#### We'll recompile and relink **ONLY** `liboperations.so`:
+```Bash
+g++ -fPIC -c src/multiply.cpp -o build/multiply.o
+
+g++ -shared build/multiply.o -o build/lib/liboperations.so
+```
+
+#### Now we'll inspect the two libraries again, using `nm`:
+```Bash
+nm -D build/lib/libnumbers.so build/lib/liboperations.so
+```  
+  
+#### **Output:**
+```Bash
+
+build/lib/libnumbers.so:
+                 w _ITM_deregisterTMCloneTable
+                 w _ITM_registerTMCloneTable
+0000000000001119 T _Z6squarei
+                 U _Z8multiplyii
+                 w __cxa_finalize
+                 w __gmon_start__
+
+build/lib/liboperations.so:
+                 w _ITM_deregisterTMCloneTable
+                 w _ITM_registerTMCloneTable
+00000000000010f9 T _Z8multiplyii
+                 w __cxa_finalize
+                 w __gmon_start__
+```
+  
+## An investigatory exercise
+Our dependency structure hasn't changed.
+```mermaid
+flowchart TD
+    A["main_runpath<br/>Unchanged"]
+    B["libnumbers.so<br/>Unchanged"]
+    C["liboperations.so<br/>Modified function signature"]
+
+    A -->|"DT_NEEDED"| B
+    B -->|"DT_NEEDED"| C
+
+    classDef unchanged fill:#16a34a20,stroke:#16a34a
+    classDef modified fill:#d9770620,stroke:#d97706
+
+    class A,B unchanged
+    class C modified
+```  
+  
+Both shared libraries still exist, their filenames haven't changed, and our embedded runtime search paths are still valid.  
+  
+#### Let's investigate three things:
+```Bash
+# Inspect the symbol names
+nm -D build/lib/libnumbers.so build/lib/liboperations.so
+
+# Inspect library locations
+ldd build/bin/main_runpath
+
+# Execute the program
+./build/bin/main_runpath
+echo $?
+```  
+  
+**What we're investigating:**
+- Whether the mangled symbol name changes. 
+- Whether the dynamic loader can still locate both libraries.
+- Whether locating a library is sufficient for successful program execution.  
+  
+This exercise will give us a practical introduction to the **ABI(Application Binary Interface)** without getting buried in its theoretical details.  
+  
+#### **Output:**
+```Bash
+~:$ nm -D build/lib/libnumbers.so build/lib/liboperations.so
+
+build/lib/libnumbers.so:
+                 w _ITM_deregisterTMCloneTable
+                 w _ITM_registerTMCloneTable
+0000000000001119 T _Z6squarei
+                 U _Z8multiplyii
+                 w __cxa_finalize
+                 w __gmon_start__
+
+build/lib/liboperations.so:
+                 w _ITM_deregisterTMCloneTable
+                 w _ITM_registerTMCloneTable
+00000000000010f9 T _Z8multiplyii
+                 w __cxa_finalize
+                 w __gmon_start__
+
+~:$ ldd build/bin/main_runpath
+
+        linux-vdso.so.1 (0x0000706d4859e000)
+        libnumbers.so => /home/.../build/bin/../lib/libnumbers.so (0x0000706d4858c000)
+        libc.so.6 => /lib/x86_64-linux-gnu/libc.so.6 (0x0000706d48200000)
+        liboperations.so => /home/.../build/bin/../lib/liboperations.so (0x0000706d4857c000)
+        /lib64/ld-linux-x86-64.so.2 (0x0000706d485a0000)
+
+~:$ ./build/bin/main_runpath
+
+~:$ echo $?
+35
+```  
+  
+> **Mistake:** Something's not right here. There is a mistake. Let's take a look at how we read mangled function names...  
+  
+|**Component**|	**Meaning**|
+|:-|:-|
+|_Z|	Mangled name prefix|
+|8	|Length of the identifier|
+|multiply|	Function name|
+|i|	First parameter is int|
+|i|	Second parameter is int|  
+|||  
+  
+  These are the codes for common fundamental C++ types.
+|**Code**|	**C++ type**|
+|:-|:-|
+|v|	`void`|
+|b|	`bool`|
+|c|	`char`|
+|a|	`signed char`|
+|h|	`unsigned char`|
+|w|	`wchar_t`|
+|s|	`short`|
+|t|	`unsigned short`|
+|i|	`int`|
+|j|	`unsigned int`|
+|l|	`long`|
+|m|	`unsigned long`|
+|x|	`long long`|
+|y| `unsigned long long`|
+|f|	`float`|
+|d|	`double`|
+|e|	`long double`|
+|z|	`Ellipsis (...)`|
+  
+We can see that in `liboperations.so` that the function still takes (int,int) as its two parameters. It was supposed to be changed to (long,long). Let's change it and recompile.  
+  
+#### After making the correct changes(actual copy of source code):
+```C++
+#include "numbers.h"
+
+int multiply(long a, long b)
+{
+    return a * b + 10;
+}
+```  
+  
+#### Then we recompile:
+```Bash
+g++ -fPIC -c src/multiply.cpp -o build/multiply.o
+
+g++ -shared build/multiply.o -o build/lib/liboperations.so
+```  
+  
+#### Then inspect, again:
+```Bash
+nm -D build/lib/libnumbers.so build/liboperations.so
+```  
+  
+#### **Output:**
+```Bash
+
+build/lib/libnumbers.so:
+                 w _ITM_deregisterTMCloneTable
+                 w _ITM_registerTMCloneTable
+0000000000001119 T _Z6squarei
+                 U _Z8multiplyii
+                 w __cxa_finalize
+                 w __gmon_start__
+
+build/lib/liboperations.so:
+                 w _ITM_deregisterTMCloneTable
+                 w _ITM_registerTMCloneTable
+00000000000010f9 T _Z8multiplyll
+                 w __cxa_finalize
+                 w __gmon_start__
+```  
+  
+This looks more like what we are attempting to demonstrate. Now we see `_Z8multiplyii` and `_Z8multiplyll`.  
+  
+#### Let's try to run again:
+```Bash
+./build/bin/main_runpath
+echo $?
+```  
+  
+#### **Output:**
+```Bash
+./build/bin/main_runpath: symbol lookup error: /home/capts/notes/make/compilation_with_make/400_libraries/02_shared_libraries/03_transitive_dependencies/build/bin/../lib/libnumbers.so: undefined symbol: _Z8multiplyii
+```  
+  
+> **Notice:** That we recieve a **symbol lookup error**, rather than a library loading error.
+>> That's an important distinction.  
+  
+## Analyzing the symbol lookup failure. 
+Looking back at our symbol table entries. 
+```text
+build/lib/libnumbers.so:
+                 U _Z8multiplyii
+
+build/lib/liboperations.so:
+00000000000010f9 T _Z8multiplyll
+```  
+  
+After demangling:  
+  
+|**Library**|	**Type**|	**Symbol**|
+|:-|:-|:-|
+|`libnumbers.so`|	`U`|	`multiply(int, int)`|
+|`liboperations.so`|	`T`|	`multiply(long, long)`|  
+||||  
+The dynamic loader can locate both shared libraries, but it cannot find the required symbol definition.  
+  
+The loader doesn't perform C++ overload resolution or implicit type conversions. Those are responsibilities of the compiler.  
+  
+From the dynamic loader's perspective, `_Z8multiplyii` and `_Z8multiplyll` are two entirely different symbol names.  
+  
+```mermaid
+flowchart TD
+    A["main_runpath"] -->|"DT_NEEDED"| B["libnumbers.so"]
+    B -->|"DT_NEEDED"| C["liboperations.so"]
+
+    B --> D["Required: _Z8multiplyii"]
+    C --> E["Provided: _Z8multiplyll"]
+
+    D --> F{"Matching symbol?"}
+    E --> F
+
+    F -->|"No"| G["Symbol lookup error"]
+
+    classDef library fill:#16a34a20,stroke:#16a34a
+    classDef required fill:#d9770620,stroke:#d97706
+    classDef failure fill:#dc262620,stroke:#dc2626
+
+    class A,B,C library
+    class D required
+    class F,G failure
+```  
+  
+## Library searching vs. symbol resolution
+We've now encountered two different categories of runtime errors throughout our shared library exercises.  
+  
+|**Error**|	**Cause**|
+|:-|:-|
+|cannot open shared object file|	The required shared library cannot be located or opened.|
+|undefined symbol|	The required symbol definition cannot be resolved.|
+|||  
+These are two distinct responsibilities of the dynamic loader.  
+  
+```mermaid  
+flowchart TD
+    A["Executable"] --> B["Read dynamic dependencies"]
+    B --> C["Search for required libraries"]
+    C --> D{"Libraries located?"}
+
+    D -->|"No"| E["Library loading error"]
+    D -->|"Yes"| F["Load libraries"]
+
+    F --> G["Resolve required symbols"]
+    G --> H{"Symbol definition available?"}
+
+    H -->|"No"| I["Symbol lookup error"]
+    H -->|"Yes"| J["Successful execution"]
+
+    classDef failure fill:#dc262620,stroke:#dc2626
+    classDef success fill:#16a34a20,stroke:#16a34a
+
+    class E,I failure
+    class J success
+```  
+> This is a simplified conceptual diagram. Symbol resolution can also occur during program execution rather than entirely at startup, something we'll explore when we learn about **lazy binding**.  
+  
+## Restoring binary compatibility  
+Now we'll demonstrate something interesting.  
+  
+Instead of removing our new `long` implementation, let's provide **both implementations** inside `liboperations.so`.  
+  
+#### **Let's Modify `multiply.cpp`**(actual copy):
+```C++
+#include "numbers.h"
+
+int multiply(int a, int b)
+{
+    return a * b + 10;
+}
+
+int multiply(long a, long b)
+{
+    return a * b + 10;
+}
+```  
+  
+#### Recompile and relink only `liboperations.so`:
+```Bash
+g++ -fPIC -c src/multiply.cpp -o build/multiply.o
+
+g++ -shared build/multiply.o -o build/lib/liboperations.so
+```  
+  
+#### Inspect the symbols:
+```Bash
+nm -D build/lib/libnumbers.so build/lib/liboperations.so
+```  
+  
+#### **Output:**
+```Bash
+
+build/lib/libnumbers.so:
+                 w _ITM_deregisterTMCloneTable
+                 w _ITM_registerTMCloneTable
+0000000000001119 T _Z6squarei
+                 U _Z8multiplyii
+                 w __cxa_finalize
+                 w __gmon_start__
+
+build/lib/liboperations.so:
+                 w _ITM_deregisterTMCloneTable
+                 w _ITM_registerTMCloneTable
+00000000000010f9 T _Z8multiplyii
+0000000000001113 T _Z8multiplyll
+                 w __cxa_finalize
+                 w __gmon_start__
+```  
+  
+As we can see, we now have both:
+```text
+T _Z8multiplyii
+T _Z8multiplyll
+```  
+  
+## Prediction question
+This question builds upon what we've already established.  
+  
+Without recompiling or relinking `main_runpath` or `libnumbers.so`, what do we expect to happen when we run:
+```Bash
+./build/bin/main_runpath
+echo $?
+```  
+  
+#### **Output: ??**
+```text
+- Return 25?
+- Return 35?
+- Produce another symbol lookup error?
+```  
+  
+More importantly, **does the order in which we define these two overloaded functions in `multiply.cpp` matter to the dynamic loader?**  
+  
+We're beginning to explore how a shared library can evolve by providing new functionality while preserving compatibility with it's existing consumers. 
