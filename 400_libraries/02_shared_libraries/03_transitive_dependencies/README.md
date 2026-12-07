@@ -1437,7 +1437,7 @@ Instead of removing our new `long` implementation, let's provide **both implemen
 
 int multiply(int a, int b)
 {
-    return a * b + 10;
+    return a * b;
 }
 
 int multiply(long a, long b)
@@ -1502,4 +1502,221 @@ echo $?
   
 More importantly, **does the order in which we define these two overloaded functions in `multiply.cpp` matter to the dynamic loader?**  
   
-We're beginning to explore how a shared library can evolve by providing new functionality while preserving compatibility with it's existing consumers. 
+We're beginning to explore how a shared library can evolve by providing new functionality while preserving compatibility with it's existing consumers.  
+  
+> Answer: With the implementation of multiply.cpp changed back to the original/conventional implementation
+>> #include "numbers.h"
+>>
+>>int multiply(int a, int b)  
+>>{  
+>>    return a * b;  
+>>}  
+>>
+>>int multiply(long a, long b)  
+>>{  
+>>    return a * b + 10;  
+>>}  
+>>>**the function multiply(int,int) will return `25`**  
+  
+## How the symbol is selected  
+  
+#### Let's look at our actual symbol table entries:
+```text
+libnumbers.so:
+                 U _Z8multiplyii
+
+liboperations.so:
+00000000000010f9 T _Z8multiplyii
+0000000000001113 T _Z8multiplyll
+```  
+  
+The dynamic loader doesn't need to choose between two overloaded funtions in the C++ sense. The compiler already made that decision when we originally compiled `square.cpp`.  
+  
+The dynamic loader simply needs to locate the matching symbol name.  
+```mermaid
+flowchart TD
+    subgraph NUM["libnumbers.so"]
+        A["square(int)"]
+        B["U _Z8multiplyii"]
+        A --> B
+    end
+
+    subgraph OPS["liboperations.so"]
+        C["T _Z8multiplyii<br/>multiply(int, int)"]
+        D["T _Z8multiplyll<br/>multiply(long, long)"]
+    end
+
+    B -->|"Matching symbol"| C
+    B -.->|"Different symbol"| D
+
+    C --> E["Symbol resolution succeeds"]
+    D --> F["Not required by this caller"]
+
+    classDef required fill:#d9770620,stroke:#d97706
+    classDef resolved fill:#16a34a20,stroke:#16a34a
+    classDef unused fill:#64748b15,stroke:#64748b,stroke-dasharray:5 5
+
+    class B required
+    class C,E resolved
+    class D,F unused
+```  
+  
+## What we've learned about binary compatibility  
+We've now demonstrated three differnt ways of modifying a shared library.  
+  
+|**Modification**|**Symbol name changes?**|**Binary compatibility**|
+|:-|:-|:-|
+|Change a function's implementation|	No	|Preserved in our example|
+|Replace a function's parameter types|	Yes|	Broken|
+|Add an overload while retaining the original|	New symbol added|	Preserved|  
+||||
+In all three experiments, we left `main_runpath` and `libnumbers.so` untouched.  
+  
+This gives us some practical insight into how library developers can introduce new functionality without breaking existing applications.  
+  
+## An interesting case to investigate next  
+Remember when we were discussing name mangling, and we mentioned that ordinary non-template functions don't encode their return types into their mangled names?  
+  
+Consider these two function definitions, compiled independently:
+```C++
+int multiply(int a, int b)
+{
+    return a * b;
+}
+```  
+  
+```C++
+double multiply(int a, int b)
+{
+    return a * b;
+}
+```  
+  
+Both produce:  
+```text
+_Z8multiplyii
+```  
+  
+However, on your x86-64 Linux system, an int and a double are returned using different CPU registers.  
+  
+|**Return type**|**Return register**|
+|:-             |:-                 |
+|`int`          |`EAX`              |
+|`long`         |`RAX`              |
+|`float`        |`XMM0 `            |
+|`double`       |`XMM0`             |
+|               |                   |  
+This introduces an interesting situation:  
+  
+**What happens when the dynamic loader successfully resolves a symbol, but the caller and the implementation disagree about how that function returns its value?**  
+  
+*This is an investigatory question -- new material, not a review question*  
+  
+I think this  would make a particularly worthwhile experiment becasue it will demonstrate that binary compatibility involves considerably more than just matching symbol names.  
+  
+## Breaking the ABI without changing the symbol name  
+This experiment is a little different from our previous one.  
+  
+Previously, we changes the parameter types of `multiply()`, which changed its *mangled name* and caused a *symbol lookup error*.  
+  
+This time, we're going to change **only the return type**, leaving the mangled name intact.  
+  
+### 1. Create an incompatible implementation  
+We'll remain in:
+```Bash
+02_shared_libraries/03_transitive_dependencies/
+```  
+  
+Let's create a separate source file so that we can preserve our working implementation.  
+
+### **src/multiply_abi_mismatch.cpp**(actual copy)
+```C++
+double multiply(int a, int b)
+{
+    return a * b + 10.0;
+}
+```  
+**Notice that we've deliberately omitted:
+```C++
+#include "numbers.h"
+```  
+  
+That's because `numbers.h` still declares `multiply()` as return `int`. Including it would cause a compilation error due to the conflicting return types.  
+  
+> **Context:** We're intentionally creating a situation where the compiler compiling the library sees a different return type than the compiler that originally compiled its consumer.  
+  
+### 2. Compile and inpect  
+```Bash 
+g++ -fPIC -c src/multiply_abi_mismatch.cpp -o build/multiply_abi_mismatch.o
+```  
+  
+### Inspect the new object file:  
+```Bash
+nm build/multiply_abi_mismatch.o
+```
+  
+#### **Output:**
+```Bash
+0000000000000000 T _Z8multiplyii
+```  
+  
+Notice that the return type has changed, but the mangled name hasn't.  
+  
+### 3. Replace the shared library  
+```Bash
+g++ -shared build/multiply_abi_mismatch.o \
+-o build/lib/liboperations.so
+```  
+  
+### Now we inspect both libraries
+```Bash
+nm -D build/lib/libnumbers.so build/lib/liboperations.so
+```  
+  
+#### **Output**(stripped)**:**
+```Bash
+build/lib/libnumbers.so:
+                 U _Z8multiplyii
+
+build/lib/liboperations.so:
+00000000000010f9 T _Z8multiplyii
+```  
+  
+As far as symbol names are concerned, everything appears compatible.  
+  
+### 4. Where the problem occurs  
+On our x86-64 Linux system, the calling convention specifies different registers for different return types.  
+  
+|**Return type**|	**CPU register**|
+|`int`          |	`EAX`           |
+|`double`       |	`XMM0`          |
+|               |                   |  
+Our existing `libnumbers.so` was compiled expecting an `int` to be returned from `multiply()`. Consequently, it expects to retrieve the result from `EAX`.  
+  
+Our new implementation returns a `double` through `XMM0`.  
+```mermaid
+flowchart TD
+    subgraph CALLER["libnumbers.so"]
+        A["square(5)"]
+        B["Call _Z8multiplyii"]
+        C["Retrieve result from EAX"]
+        A --> B
+    end
+
+    subgraph CALLEE["liboperations.so"]
+        D["multiply(int, int)"]
+        E["Calculate 35.0"]
+        F["Return result through XMM0"]
+        D --> E --> F
+    end
+
+    B -->|"Symbol resolution succeeds"| D
+    F -->|"Return control to caller"| C
+    C --> G["Incorrect or unintended result"]
+
+    classDef success fill:#16a34a20,stroke:#16a34a
+    classDef mismatch fill:#dc262620,stroke:#dc2626
+
+    class B,D success
+    class C,F,G mismatch
+```

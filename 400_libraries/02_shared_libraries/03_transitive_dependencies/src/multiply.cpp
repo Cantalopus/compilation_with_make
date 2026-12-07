@@ -2,7 +2,7 @@
 
 int multiply(int a, int b)
 {
-    return a * b + 10;
+    return a * b;
 }
 
 int multiply(long a, long b)
