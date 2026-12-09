@@ -355,7 +355,7 @@ flowchart TD
   
 Let's focus on several fields from our actual output for comparison.  
   
-|Header field|	add.o|	main.o|	multiply.o|	subtract.o|
+|**Header field**|	**add.o**|	**main.o**|	**multiply.o**|	**subtract.o**|
 |:-|:-|:-|:-|:-|
 |ELF class|	ELF64|	ELF64|	ELF64|	ELF64|
 |Header size|	64|	64|	64|	64|
@@ -375,7 +375,7 @@ That's particularly interesting give our previous discussion about symbol resolu
 ### 1.4.3 — Sections and segments  
 Before we investigate that additional section, Let's introduce two fundamental ELF concepts.  
   
-|Term	|Primary purpose|
+|**Term**	|**Primary purpose**|
 |:-|:-|
 |Section|	Organizes information within an ELF file, particularly for linking and inspection.|
 |Segment|	Describes how portions of an ELF file are mapped into memory or otherwise handled during program loading.|
@@ -547,15 +547,137 @@ Let's break down `.rela.text` itself.
 |`.text`|	The section to which these relocations apply.|
 |||  
   
-Don't worry about what an *addend* is just yet. We'll explore that when we examine an actual relocation entry.  
+We won't worry about what an *addend* is just yet. We'll explore that when we examine an actual relocation entry.  
   
 ### 1.5.2 — Examining the relocation entries  
+  
+#### **1. What is a relocation entry?  
+  
+A **relocation entry is a record within an object file that identifies a location in its code or data that requires adjustment, together with information describing how that adjustment should be performed.  
+  
+Let's return to our `main.cpp`:
+```C++
+include "numbers.h"
+
+int main()
+{
+    return add(5, 10);
+}
+```  
+  
+When the toolchain constructs `main.o`, it can generate the machine instruction that calls `add()`, but it doesn't yet know the final location of `add()`.  
+  
+On our x86-64 architecture, we might see an instruction resembling:  
+```asm
+call    0x00000000
+```  
+  
+Conceptually, those zeros represent an unresolved relative displacement.  
+  
+The assembler generates a relocation entry that effectively communicates the following to the linker:  
+- **Offset:** Where in the section the adjustment must be made.  
+- **Symbol:** Which symbol the relocation references.  
+- **Type:** How the adjustment must be calculated and applied.  
+- **Addend:** An additional value used in the relocation calculation.  
+  
+The relocation entry is therefor **information for the linker**, not a machine instruction that the CPU executes.  
+  
+#### 2. Where the program counter comes into play  
+  
+On the x86-64, the program counter is called the **instruction pointer**, represented by the `RIP` register.  
+  
+When the executable is eventually running, a relative `call` instruction uses a displacement relative to the address of the next instruction to determine where execution should continue.  
+  
+The linker can calculate that displacement using the relocation information.  
+```mermaid
+flowchart TD
+    subgraph LT["Link Time"]
+        A["Unresolved call instruction"]
+        B["Relocation entry"]
+        C["Linker resolves add()"]
+        D["Linker adjusts call displacement"]
+
+        A --> C
+        B --> C
+        C --> D
+    end
+
+    subgraph RT["Runtime"]
+        E["CPU executes CALL"]
+        F["Return address pushed onto stack"]
+        G["Control transfers to add()"]
+        H["CPU executes RET"]
+        I["Control returns to main()"]
+
+        E --> F --> G --> H --> I
+    end
+
+    D -->|"Executable is run"| E
+```  
+  
+#### 3. Returning control to `main()`  
+`add()` needs to return control to main().  
+  
+However, on x86-64, that is handled at runtime by the `call` and `ret` instructions.  
+  
+|**Term**|	**Responsibility**|	**Stage**|
+|:-|:-|:-|
+|Relocation entry|	Describes a location requiring adjustment and how to adjust it.|	Linking (or loading)|
+|`RIP`|	Holds the instruction pointer.|	Runtime|
+|`call`|	Saves the return address on the stack and transfers control.|	Runtime|
+|`ret`|	Retrieves the return address from the stack and transfers control back.|	Runtime|
+||||  
+  
+#### 4. Revisting our question  
+Now that we've established what a relocation entry is, let's consider `add.cpp`:  
+```C++
+#include "numbers.h"  
+int add(int a, int b)
+{
+    return a + b;
+} 
+```  
+  
+There are no external function calls, no references to global variables, and no apparent dependencies on the other translation units.  
+  
+Based on what we've just discussed, we should understand why we might predict that `add.o` contains no relocation entries.  
+  
+However, let's keep in mind that relocation entries can apply to data and metadata as well as executable instructions.  
+  
+Let's investigate rather than speculate any further:  
+```Bash
+readelf -rW build/main.o  
+readelf -rW build/add.o  
+```  
+  
+We'll examine the actual relocation entries together. Seeing the individual fields and relating them to the machine code will make this concept considerably clearer. 
+
 We've identified the section containing relocation information, but we haven't examined its contents yet.  
   
 For that, we'll introduce another `readelf` option.  
   
 |Option|	Long form|	Description|
 |`-r`|	`--relocs`|	Displays relocation entries.|
+|||  
   
-
- 
+**Execute:**  
+```Bash 
+readelf -rW build/main.o
+readelf -rW build/add.o
+```  
+  
+#### **Review Question #3**  
+  
+Before we run those commands, we'll consider the following:  
+  
+We know that `main.o` references the externally difined function `add()`.  
+  
+However, `add.o` contains a self-contained implementation:  
+```C++
+int add(int a, int b)
+{
+    return a + b;
+}
+```  
+  
+Should we expect `add.o` to contain any relocation entries whatsoever? Or should we expect relocation entries to exist only in `main.o`?
