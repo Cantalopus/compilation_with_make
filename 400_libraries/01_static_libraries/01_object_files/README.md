@@ -415,7 +415,7 @@ Number of section headers:  13
   
 Given what we already know about compilation and linking:  
   
-- Why do you think our relocatable object files have no program headers and no designated entry point?
+- Why do we think our relocatable object files have no program headers and no designated entry point?
 - Why might main.o require an additional section compared with `add.o`, `subtract.o`, and `multiply.o`?  
   
 We're not worried about knowing the name of that additional section yet. We're interested in whether we can reason our way toward its purpose.  
@@ -428,5 +428,134 @@ readelf -SW build/add.o
   
 `-S` displays the section headers, and `-W` requests wide output, preventing long fields from being split across multiple lines.  
   
-This is where we'll start seeing the actual internal organization of our object files.
+This is where we'll start seeing the actual internal organization of our object files.  
+  
+## 1.5 — Examining ELF section headers  
+Let's introduce another `readelf` option.  
+  
+|**Option**|	**Long form**|	**Description**|
+|:-|:-|:-|
+|-h|	--file-header|	Displays the ELF file header.|
+|-S|	--section-headers|	Displays the section header table.|
+|-W|	--wide|	Prevents output from being wrapped to fit a narrow display.|
+||||  
+  
+We'll execute:  
+```Bash
+readelf -SW build/main.o
+readelf -SW build/add.o
+```  
+  
+**readelf -SW build/main.o:**
+```text
+There are 13 section headers, starting at offset 0x210:
+
+Section Headers:
+  [Nr] Name              Type            Address          Off    Size   ES Flg Lk Inf Al
+  [ 0]                   NULL            0000000000000000 000000 000000 00      0   0  0
+  [ 1] .text             PROGBITS        0000000000000000 000040 00001a 00  AX  0   0  1
+  [ 2] .rela.text        RELA            0000000000000000 000170 000018 18   I 10   1  8
+  [ 3] .data             PROGBITS        0000000000000000 00005a 000000 00  WA  0   0  1
+  [ 4] .bss              NOBITS          0000000000000000 00005a 000000 00  WA  0   0  1
+  [ 5] .comment          PROGBITS        0000000000000000 00005a 00002e 01  MS  0   0  1
+  [ 6] .note.GNU-stack   PROGBITS        0000000000000000 000088 000000 00      0   0  1
+  [ 7] .note.gnu.property NOTE            0000000000000000 000088 000020 00   A  0   0  8
+  [ 8] .eh_frame         PROGBITS        0000000000000000 0000a8 000038 00   A  0   0  8
+  [ 9] .rela.eh_frame    RELA            0000000000000000 000188 000018 18   I 10   8  8
+  [10] .symtab           SYMTAB          0000000000000000 0000e0 000078 18     11   3  8
+  [11] .strtab           STRTAB          0000000000000000 000158 000018 00      0   0  1
+  [12] .shstrtab         STRTAB          0000000000000000 0001a0 00006c 00      0   0  1
+Key to Flags:
+  W (write), A (alloc), X (execute), M (merge), S (strings), I (info),
+  L (link order), O (extra OS processing required), G (group), T (TLS),
+  C (compressed), x (unknown), o (OS specific), E (exclude),
+  D (mbind), l (large), p (processor specific)
+```  
+  
+**readelf -SW build/add.o:**
+```text
+There are 12 section headers, starting at offset 0x1d8:
+
+Section Headers:
+  [Nr] Name              Type            Address          Off    Size   ES Flg Lk Inf Al
+  [ 0]                   NULL            0000000000000000 000000 000000 00      0   0  0
+  [ 1] .text             PROGBITS        0000000000000000 000040 000018 00  AX  0   0  1
+  [ 2] .data             PROGBITS        0000000000000000 000058 000000 00  WA  0   0  1
+  [ 3] .bss              NOBITS          0000000000000000 000058 000000 00  WA  0   0  1
+  [ 4] .comment          PROGBITS        0000000000000000 000058 00002e 01  MS  0   0  1
+  [ 5] .note.GNU-stack   PROGBITS        0000000000000000 000086 000000 00      0   0  1
+  [ 6] .note.gnu.property NOTE            0000000000000000 000088 000020 00   A  0   0  8
+  [ 7] .eh_frame         PROGBITS        0000000000000000 0000a8 000038 00   A  0   0  8
+  [ 8] .rela.eh_frame    RELA            0000000000000000 000158 000018 18   I  9   7  8
+  [ 9] .symtab           SYMTAB          0000000000000000 0000e0 000060 18     10   3  8
+  [10] .strtab           STRTAB          0000000000000000 000140 000012 00      0   0  1
+  [11] .shstrtab         STRTAB          0000000000000000 000170 000067 00      0   0  1
+Key to Flags:
+  W (write), A (alloc), X (execute), M (merge), S (strings), I (info),
+  L (link order), O (extra OS processing required), G (group), T (TLS),
+  C (compressed), x (unknown), o (OS specific), E (exclude),
+  D (mbind), l (large), p (processor specific)
+```  
+  
+We'll use `add.o` as our baseline and compare it against `main.o`.  
+  
+**Our objective right now is simply to identify the additional section and understand why it exists.** We don't need to understand every other section just yet.  
+  
+We idenify the additional section as:  
+```text
+  [ 2] .rela.text        RELA            0000000000000000 000170 000018 18   I 10   1  8
+```  
+  
+Which is a **relocation section associated with the `.text` section.**  
+  
+Let's examine what we've discovered.  
+  
+### 1.5.1 — The `.rela.text` section  
+```text
+  [ 2] .rela.text        RELA            0000000000000000 000170 000018 18   I 10   1  8
+```  
+  
+Before breaking down every field, let's understand the relationship between three important ELF sections.  
+  
+|**Section**|	**Purpose**|
+|:-|:-|
+|`.text`|	Contains executable machine instructions.|
+|`.symtab`|	Contains the symbol table.|
+|`.rela.text`|	Contains relocation entries describing locations within .text that require adjustment.|
+|||  
+  
+These three sections work together to provide the linker with the information necessary to resolve and relocate our function call.  
+```mermaid
+flowchart TD
+    A[".rela.text — Relocation entries"]
+    B[".text — Machine instructions"]
+    C[".symtab — Symbol table"]
+
+    A -->|"Where to apply relocation"| B
+    A -->|"Which symbol is referenced"| C
+    B --> D["Call to add()"]
+    C --> E["Undefined symbol: add(int, int)"]
+```  
+  
+#### **Understanding the section name**
+Let's break down `.rela.text` itself.  
+  
+|Component|	Meaning|
+|:-|:-|
+|`.rel`|	Relocation|
+|`a`|	Indicates an explicit addend is stored in each relocation entry.|
+|`.text`|	The section to which these relocations apply.|
+|||  
+  
+Don't worry about what an *addend* is just yet. We'll explore that when we examine an actual relocation entry.  
+  
+### 1.5.2 — Examining the relocation entries  
+We've identified the section containing relocation information, but we haven't examined its contents yet.  
+  
+For that, we'll introduce another `readelf` option.  
+  
+|Option|	Long form|	Description|
+|`-r`|	`--relocs`|	Displays relocation entries.|
+  
+
  
