@@ -3,7 +3,7 @@
 ## 1. The relocatable object file  
 Our `main.cpp` currently contains:  
   
-#### **main.cpp**(actual copy)
+**main.cpp**(actual copy)
 ```C++
 #include "numbers.h"
 
@@ -14,7 +14,7 @@ int main()
 ```  
   
 And our `add.cpp` contains:
-#### **add.cpp**(actual copy)
+**add.cpp**(actual copy)
 ```C++
 #include "numbers.h"
 
@@ -45,7 +45,7 @@ flowchart TD
 ```
 > **1.1a:** We'll focus on the highlighted block(**Relocatable object file: main.o**)  
   
-## 1.2 — Constructing the object files  
+## 1.2 —— Constructing the object files  
 Let's generate fresh object files with our existing source code.  
 ```Bash
 mdkir -p build 
@@ -80,6 +80,7 @@ We'll use two familiar tools and begin exploring a third in greater detail.
 |`file`|	Identifies the type and format of each file.|
 |`readelf`|	Examines the internal structure of ELF files.|
 |||  
+  
 We'll run the following:
 ```Bash
 readelf -h build/main.o
@@ -97,7 +98,7 @@ Furthermore, **what information do we think `main.o` must retain about `add()` s
   
 ---  
   
-### **Why is the toolchain able to produce a valed object?**
+**Why is the toolchain able to produce a valed object?**
   
 At the compilation stage, the compiler actually knows quite a bit about `add()` because of the declaration in `numbers.h`:
 ```C++ 
@@ -112,23 +113,24 @@ From this declaration, the compiler knows:
   
 This is sufficient information for the compiler to generate the instructions necessary to call the function. It doesn't need to know how the function is implemented or where its machine code will ultimately reside.  
   
-### **What must `main.o` retain?**  
+**What must `main.o` retain?**  
   
 There are two particularly important pieces of information that the object file must retain for the linker. The **symbol table** and the **relocation information**.  
   
 main.o
 ---  
 
-### **Machine code:**
+**Machine code:**
 Contain the instructions for main(), including the function call.  
   
-### **Symbol table:**
+**Symbol table:**
 |**Symbol**| **Status**|
 |:-|:-|
 |main|  Defined|
 |add(int, int)| Undefined|
+|||
   
-### **Relocation information:**
+**Relocation information:**
 Identifies where and how the machine code needs to be adjusted when the linker resolves the reference to add().  
 
 ---  
@@ -140,18 +142,22 @@ These give us two fundamental linker responsibilities that we'll investigate in 
 |:-|:-|
 |Symbol resolution|	Determines which definition satisfies a symbol reference.|
 |Relocation|	Adjusts code or data to account for resolved symbol locations and final addresses.|  
+|||
   
-### A small follow-up question  
+A small follow-up question:  
+    
 Suppose we removed the following line from `main.cpp`:  
 ```C++
 #include "numbers.h"
 ```  
   
-Leaving us with:  
+Leaving us with(actual copy):  
 ```C++
+//#include "numbers.h"
+
 int main()
 {
-    return add(5,10);
+    return add(5, 10);
 }
 ```  
   
@@ -159,9 +165,88 @@ And then attempted to compile it:
 ```Bash
 g++ -c src/main.cpp -o build/main.o
 ```  
+  
+**Would the compilation still succeed?**  
+  
+Remember, we're still only producing a relocatable object file, not attempting to link anything.  
+  
+Let's try to reason through the *'Why'* before inspecting the ELF header.  
+
+- **The compiler required the declaration but not, neccessarily, the definition!!!**  
+
+Let's establish the definition here:  
+  
+|**Function information**|	**Required when compiling** `main.cpp`?|
+|:-|:-|
+|Declaration of `add()`|  Yes|
+|Definition of `add()`|  No|
+|Final address of `add()`|  No|
+|||  
+  
+## 1.4 — Examining the ELF header  
+Let's return to our original implementation, with the `#include "numbers.h"` intact.  
+  
+**main.cpp**(actual copy)
+```C++
+#include "numbers.h"
+
+int main()
+{
+    return add(5, 10);
+}
+```  
+  
+**And, now, we'll run:**
+```Bash
+file build/*.o
+```
+  
+**Followed by:**
+```Bash
+readelf -h build/main.o
+```  
+  
+But.. before examining the output, let's introduce two terms:  
+  
+|**Term**|	**Definition**|
+|:-|:-|
+|ELF|	Executable and Linkable Format — a binary file format used for object files, executables, shared libraries, and core dumps.|
+|ELF header|	A structure at the beginning of an ELF file that describes its format, target architecture, file type, and the locations of other important structures.|  
+||| 
+  
+One important thing to recognize here is that **ELF file that describes its format**, target architecture, file type, and the locations of other important structures.  
+> **Remember**: *ELF stands for Executable and **LINKABLE** format!!!*  
+  
+> **Important:** Our `main.o` and our eventual executable will both use the ELF format, but they will represent different types of ELF files.  
+  
+**Now, let's examine the output:**
 
 **Output:**
 ```Bash
+
+File: build/add.o
+ELF Header:
+  Magic:   7f 45 4c 46 02 01 01 00 00 00 00 00 00 00 00 00 
+  Class:                             ELF64
+  Data:                              2's complement, little endian
+  Version:                           1 (current)
+  OS/ABI:                            UNIX - System V
+  ABI Version:                       0
+  Type:                              REL (Relocatable file)
+  Machine:                           Advanced Micro Devices X86-64
+  Version:                           0x1
+  Entry point address:               0x0
+  Start of program headers:          0 (bytes into file)
+  Start of section headers:          472 (bytes into file)
+  Flags:                             0x0
+  Size of this header:               64 (bytes)
+  Size of program headers:           0 (bytes)
+  Number of program headers:         0
+  Size of section headers:           64 (bytes)
+  Number of section headers:         12
+  Section header string table index: 11
+
+File: build/main.o
 ELF Header:
   Magic:   7f 45 4c 46 02 01 01 00 00 00 00 00 00 00 00 00 
   Class:                             ELF64
@@ -182,4 +267,166 @@ ELF Header:
   Size of section headers:           64 (bytes)
   Number of section headers:         13
   Section header string table index: 12
-``` 
+
+File: build/multiply.o
+ELF Header:
+  Magic:   7f 45 4c 46 02 01 01 00 00 00 00 00 00 00 00 00 
+  Class:                             ELF64
+  Data:                              2's complement, little endian
+  Version:                           1 (current)
+  OS/ABI:                            UNIX - System V
+  ABI Version:                       0
+  Type:                              REL (Relocatable file)
+  Machine:                           Advanced Micro Devices X86-64
+  Version:                           0x1
+  Entry point address:               0x0
+  Start of program headers:          0 (bytes into file)
+  Start of section headers:          480 (bytes into file)
+  Flags:                             0x0
+  Size of this header:               64 (bytes)
+  Size of program headers:           0 (bytes)
+  Number of program headers:         0
+  Size of section headers:           64 (bytes)
+  Number of section headers:         12
+  Section header string table index: 11
+
+File: build/subtract.o
+ELF Header:
+  Magic:   7f 45 4c 46 02 01 01 00 00 00 00 00 00 00 00 00 
+  Class:                             ELF64
+  Data:                              2's complement, little endian
+  Version:                           1 (current)
+  OS/ABI:                            UNIX - System V
+  ABI Version:                       0
+  Type:                              REL (Relocatable file)
+  Machine:                           Advanced Micro Devices X86-64
+  Version:                           0x1
+  Entry point address:               0x0
+  Start of program headers:          0 (bytes into file)
+  Start of section headers:          480 (bytes into file)
+  Flags:                             0x0
+  Size of this header:               64 (bytes)
+  Size of program headers:           0 (bytes)
+  Number of program headers:         0
+  Size of section headers:           64 (bytes)
+  Number of section headers:         12
+  Section header string table index: 11
+```  
+  
+### 1.4.1 — ELF file type  
+Let's begin with the field:  
+```text
+Type: REL (Relocatable file)
+```  
+  
+All four of our object files have this same type.  
+  
+ELF defines several file types:  
+  
+|ELF type|	Constant|	Description|
+|:-|:-|:-|
+|`REL`|	`ET_REL`|	Relocatable object file|
+|`EXEC`| `ET_EXEC`|	Executable file|
+|`DYN`|	`ET_DYN`|	Shared object or position-independent executable|
+|`CORE`| `ET_CORE`|	Core dump file|
+|`NONE`| `ET_NONE`|	No specified file type|  
+  
+We're currently concerned with `ET_REL`.  
+  
+A relocatable object file contains compiled machine code, data, and potentially additional information required by the linker. It's code and data have not yet been assigned their final memory addresses.  
+  
+The linker can combine multiple relocatable object files into another ELF file. 
+```mermaid
+flowchart TD
+    A["main.o — ET_REL"]
+    B["add.o — ET_REL"]
+    C["subtract.o — ET_REL"]
+    D["multiply.o — ET_REL"]
+
+    A --> L["Linker"]
+    B --> L
+    C --> L
+    D --> L
+
+    L --> E["Executable — ET_EXEC or ET_DYN"]
+```  
+  
+### 1.4.2 — Comparing our ELF headers  
+  
+Let's focus on several fields from our actual output for comparison.  
+  
+|Header field|	add.o|	main.o|	multiply.o|	subtract.o|
+|:-|:-|:-|:-|:-|
+|ELF class|	ELF64|	ELF64|	ELF64|	ELF64|
+|Header size|	64|	64|	64|	64|
+|Entry point address|	0x0|	0x0|	0x0|	0x0|
+|Program headers|	0|	0|	0|	0|
+|Section headers|	12|	13|	12|	12|
+|Section header table offset|	472|	528|	480|	480|
+|Section header string table index|	11|	12|	11|	11|  
+||||||  
+  
+Notice that `main.o` is different from the other three object files.  
+  
+It contains **one additional section header**.  
+  
+That's particularly interesting give our previous discussion about symbol resolution and relocation.  
+  
+### 1.4.3 — Sections and segments  
+Before we investigate that additional section, Let's introduce two fundamental ELF concepts.  
+  
+|Term	|Primary purpose|
+|:-|:-|
+|Section|	Organizes information within an ELF file, particularly for linking and inspection.|
+|Segment|	Describes how portions of an ELF file are mapped into memory or otherwise handled during program loading.|
+|Section header|	Describes an individual section.|
+|Program header|	Describes an individual segment.|  
+|||  
+  
+Broadly speaking, ELF provides two differnt views of a binary file.  
+```mermaid
+flowchart TD
+    A["ELF File"]
+
+    A --> B["Linking View"]
+    A --> C["Execution View"]
+
+    B --> D["Section Header Table"]
+    D --> E["Sections"]
+
+    C --> F["Program Header Table"]
+    F --> G["Segments"]
+```  
+  
+These aren't necessarily seperate copies of the file's contents. They are different ways of describing and organizing its contents.  
+  
+We'll explore this distinction in greater detail later.  
+  
+---  
+  
+#### Review question #2  
+Consider these four fields from main.o:
+```text
+Type:                       REL (Relocatable file)
+Entry point address:        0x0
+Number of program headers:  0
+Number of section headers:  13
+```  
+  
+Given what we already know about compilation and linking:  
+  
+- Why do you think our relocatable object files have no program headers and no designated entry point?
+- Why might main.o require an additional section compared with `add.o`, `subtract.o`, and `multiply.o`?  
+  
+We're not worried about knowing the name of that additional section yet. We're interested in whether we can reason our way toward its purpose.  
+  
+Afterward, we'll verify our predictions using:
+```Bash
+readelf -SW build/main.o
+readelf -SW build/add.o
+```  
+  
+`-S` displays the section headers, and `-W` requests wide output, preventing long fields from being split across multiple lines.  
+  
+This is where we'll start seeing the actual internal organization of our object files.
+ 
