@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="680" height="220" viewBox="0 0 340 110">
+    <rect width="340" height="110" rx="8" fill="#1e293b"/>
+
+    <g fill="#f8fafc" text-anchor="middle" font-family="monospace">
+        <text x="170" y="20" font-size="12" font-weight="bold">ELF64 Relocation Entry</text>
+
+        <rect x="10" y="32" width="104" height="48" rx="4" fill="#253b53" stroke="#60a5fa"/>
+        <text x="62" y="51" font-size="12">r_offset</text>
+        <text x="62" y="68" font-size="11">8 bytes</text>
+
+        <rect x="118" y="32" width="104" height="48" rx="4" fill="#203e3e" stroke="#34d399"/>
+        <text x="170" y="51" font-size="12">r_info</text>
+        <text x="170" y="68" font-size="11">8 bytes</text>
+
+        <rect x="226" y="32" width="104" height="48" rx="4" fill="#423b30" stroke="#fbbf24"/>
+        <text x="278" y="51" font-size="12">r_addend</text>
+        <text x="278" y="68" font-size="11">8 bytes</text>
+
+        <text x="170" y="99" font-size="11">Total: 24 bytes</text>
+    </g>
+</svg>

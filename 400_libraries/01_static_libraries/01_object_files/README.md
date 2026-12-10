@@ -550,134 +550,158 @@ Let's break down `.rela.text` itself.
 We won't worry about what an *addend* is just yet. We'll explore that when we examine an actual relocation entry.  
   
 ### 1.5.2 — Examining the relocation entries  
-  
-#### **1. What is a relocation entry?  
-  
-A **relocation entry is a record within an object file that identifies a location in its code or data that requires adjustment, together with information describing how that adjustment should be performed.  
-  
-Let's return to our `main.cpp`:
-```C++
-include "numbers.h"
 
-int main()
-{
-    return add(5, 10);
-}
-```  
+#### What is a relocation entry?  
   
-When the toolchain constructs `main.o`, it can generate the machine instruction that calls `add()`, but it doesn't yet know the final location of `add()`.  
+A relocation entry is a record within an object file that tells the linker where and how to modify code or data to account for the placement of symbols during linking.  
   
-On our x86-64 architecture, we might see an instruction resembling:  
-```asm
-call    0x00000000
-```  
+For example, when `main.o` is constructed, the machine instruction that calls `add()` can be generated, but the displacement necessary to reach `add()` cannot yet be determined.  
   
-Conceptually, those zeros represent an unresolved relative displacement.  
-  
-The assembler generates a relocation entry that effectively communicates the following to the linker:  
-- **Offset:** Where in the section the adjustment must be made.  
-- **Symbol:** Which symbol the relocation references.  
-- **Type:** How the adjustment must be calculated and applied.  
-- **Addend:** An additional value used in the relocation calculation.  
-  
-The relocation entry is therefor **information for the linker**, not a machine instruction that the CPU executes.  
-  
-#### 2. Where the program counter comes into play  
-  
-On the x86-64, the program counter is called the **instruction pointer**, represented by the `RIP` register.  
-  
-When the executable is eventually running, a relative `call` instruction uses a displacement relative to the address of the next instruction to determine where execution should continue.  
-  
-The linker can calculate that displacement using the relocation information.  
+A relocation entry provides the linker with the information necessary to calculate and insert that displacement.  
 ```mermaid
-flowchart TD
-    subgraph LT["Link Time"]
-        A["Unresolved call instruction"]
-        B["Relocation entry"]
-        C["Linker resolves add()"]
-        D["Linker adjusts call displacement"]
+flowchart LR
+    A["Object file"] --> B["Machine code"]
+    A --> C["Relocation entries"]
 
-        A --> C
-        B --> C
-        C --> D
-    end
+    B --> D["Linker"]
+    C --> D
 
-    subgraph RT["Runtime"]
-        E["CPU executes CALL"]
-        F["Return address pushed onto stack"]
-        G["Control transfers to add()"]
-        H["CPU executes RET"]
-        I["Control returns to main()"]
-
-        E --> F --> G --> H --> I
-    end
-
-    D -->|"Executable is run"| E
+    D --> E["Modified machine code"]
 ```  
   
-#### 3. Returning control to `main()`  
-`add()` needs to return control to main().  
-  
-However, on x86-64, that is handled at runtime by the `call` and `ret` instructions.  
-  
-|**Term**|	**Responsibility**|	**Stage**|
-|:-|:-|:-|
-|Relocation entry|	Describes a location requiring adjustment and how to adjust it.|	Linking (or loading)|
-|`RIP`|	Holds the instruction pointer.|	Runtime|
-|`call`|	Saves the return address on the stack and transfers control.|	Runtime|
-|`ret`|	Retrieves the return address from the stack and transfers control back.|	Runtime|
-||||  
-  
-#### 4. Revisting our question  
-Now that we've established what a relocation entry is, let's consider `add.cpp`:  
-```C++
-#include "numbers.h"  
-int add(int a, int b)
-{
-    return a + b;
-} 
-```  
-  
-There are no external function calls, no references to global variables, and no apparent dependencies on the other translation units.  
-  
-Based on what we've just discussed, we should understand why we might predict that `add.o` contains no relocation entries.  
-  
-However, let's keep in mind that relocation entries can apply to data and metadata as well as executable instructions.  
-  
-Let's investigate rather than speculate any further:  
-```Bash
-readelf -rW build/main.o  
-readelf -rW build/add.o  
-```  
-  
-We'll examine the actual relocation entries together. Seeing the individual fields and relating them to the machine code will make this concept considerably clearer. 
-
-We've identified the section containing relocation information, but we haven't examined its contents yet.  
-  
-For that, we'll introduce another `readelf` option.  
+#### Displaying relocation entries  
+The `readelf` utility provides the following options for inspecting relocation information.  
   
 |Option|	Long form|	Description|
-|`-r`|	`--relocs`|	Displays relocation entries.|
+|:-|:-|:-|
+|-r|	--relocs|	Displays relocation entries.|
+|-W|	--wide|	Displays output in wide format.|
+||||  
+  
+To examine the relocation entries within `main.o`:
+```Bash
+readelf -rw build/main.o
+```  
+  
+**Output:**
+```Bash
+
+Relocation section '.rela.text' at offset 0x170 contains 1 entry:
+    Offset             Info             Type               Symbol's Value  Symbol's Name + Addend
+0000000000000013  0000000400000004 R_X86_64_PLT32         0000000000000000 _Z3addii - 4
+
+Relocation section '.rela.eh_frame' at offset 0x188 contains 1 entry:
+    Offset             Info             Type               Symbol's Value  Symbol's Name + Addend
+0000000000000020  0000000200000002 R_X86_64_PC32          0000000000000000 .text + 0
+```  
+  
+Each row represents an individual relocation entry.  
+  
+For now, we'll concentrate exclusively on the entry within `.rela.text`.  
+  
+#### Anatomy of a relocation entry  
+  
+A relocation entry of type `RELA` contains three fields.  
+  
+|**ELF structure member**|	**Name**|	**Purpose**|
+|:-|:-|:-|
+|`r_offset`|	Relocation offset|	Identifies the location requiring modification.|
+|`r_info`|	Relocation information|	Encodes the referenced symbol's table index and the relocation type.|
+|`r_addend`|	Relocation addend|	Contains a constant used in the relocation calculation.|
+|||| 
+  
+The corresponding ELF64 data structure is:
+```C 
+typedef struct {
+    Elf64_Addr   r_offset;
+    Elf64_Xword  r_info;
+    Elf64_Sxword r_addend;
+}Elf64_Rela;
+```  
+  
+Each member occupies eight bytes, giving the structure a total size of 24 bytes.  
+![Elf64_Rela structure — 24 bytes](diagrams/elf64_rela_structure.svg)  
+  
+Notice that that `readelf` displays more information than three members of this structure. This is because it decodes `r_info` and consults the symbol table to provide human-readable information.  
+  
+#### Interpreting our relocation entry  
+Let's examine the individual values from our `.rela.text` relocation entry.  
+  
+|Displayed field|	Value|	Meaning|
+|:-|:-|:-|
+|Offset|	0x13|	The offset within .text where the modification must occur.|
+|Info|	0x400000004|	Encodes symbol table index 4 and relocation type 4.|
+|Type|	R_X86_64_PLT32|	Specifies a 32-bit PC-relative relocation associated with a PLT entry; it may be resolved directly to the function.|
+|Symbol's Value|	0x0|	The current symbol value, which is zero for our undefined symbol.|
+|Symbol's Name|	_Z3addii|	The mangled name of add(int, int).
+|Addend|	-4|	A constant used in the relocation calculation.|
+||||  
+  
+#### Examining the location requiring relocation  
+We now know that our relocation entry identifies offset `0x13` within `.text` as the location requiring modification.  
+  
+Let's examine that location directly.  
+  
+The `objdump` utility provides several useful options for doing this.  
+  
+|Option|	Long form|	Description|
+|:-|:-|:-|
+|`-d`|	`--disassemble`|	Disassembles executable machine instructions.|
+|`-r`|	`--reloc`|	Displays relocation entries.|
+|`-C`|`--demangle`|	Converts mangled symbol names into human-readable names.|
+||||  
+  
+**Execute:**
+```Bash
+objdump -drC build/main.o
+```  
+  
+**Output:**
+```text
+
+build/main.o:     file format elf64-x86-64
+
+
+Disassembly of section .text:
+
+0000000000000000 <main>:
+   0:   f3 0f 1e fa             endbr64 
+   4:   55                      push   %rbp
+   5:   48 89 e5                mov    %rsp,%rbp
+   8:   be 0a 00 00 00          mov    $0xa,%esi
+   d:   bf 05 00 00 00          mov    $0x5,%edi
+  12:   e8 00 00 00 00          call   17 <main+0x17>
+                        13: R_X86_64_PLT32      add(int, int)-0x4
+  17:   90                      nop
+  18:   5d                      pop    %rbp
+  19:   c3                      ret 
+```  
+  
+The `call` instruction consists of five bytes:  
+![Elf32 call instruction — 24 bytes](diagrams/32_bit_relative_displacement.svg)  
+  
+Our output confirms that the relocation entry identifies the four bytes immediately following the `call` opcode.  
+  
+Let's isolate the relevant portion:
+```asm
+12: e8 00 00 00 00    call 17 <main+0x17>
+        13: R_X86_64_PLT32 add(int, int)-0x4
+17: 90                nop
+```  
+  
+We now have three important offsets within `text`:  
+  
+|**Offset**|	**Description**|
+|:-|:-|
+|0x12|	Beginning of the call instruction.|
+|0x13|	Beginning of the four-byte displacement requiring relocation.|
+|0x17|	Beginning of the next instruction (nop).|
 |||  
   
-**Execute:**  
-```Bash 
-readelf -rW build/main.o
-readelf -rW build/add.o
-```  
+Notice that `objdump` currently displays `call 17`. This is because the displacement is zero. It does not mean that `add()` is located at 0x17.  
   
-#### **Review Question #3**  
+### 1.5.3 — Applying the relocation  
   
-Before we run those commands, we'll consider the following:  
+**Calculating the relative displacement**  
   
-We know that `main.o` references the externally difined function `add()`.  
-  
-However, `add.o` contains a self-contained implementation:  
-```C++
-int add(int a, int b)
-{
-    return a + b;
-}
-```  
-  
-Should we expect `add.o` to contain any relocation entries whatsoever? Or should we expect relocation entries to exist only in `main.o`?
+On x86-64, a relative `call` instruction specifies its destination relative to the address of the instruction immediately following it. 
