@@ -92,13 +92,13 @@ Our `main.cpp` calls `add(5, 10)`, but the definition of `add()` resides in a co
   
 We've successfully constructed `main.o` without supplying `add.o` to the compiler.  
   
-**Why is the toolchain able to produce a valed object file for `main.cpp` even though it doesn't have the definition of `add()`?**  
+**Why is the toolchain able to produce a valid object file for `main.cpp` even though it doesn't have the definition of `add()`?**  
   
 Furthermore, **what information do we think `main.o` must retain about `add()` so that the linker can eventually connect the function call to its definition?**  
   
 ---  
   
-**Why is the toolchain able to produce a valed object?**
+**Why is the toolchain able to produce a valid object?**
   
 At the compilation stage, the compiler actually knows quite a bit about `add()` because of the declaration in `numbers.h`:
 ```C++ 
@@ -172,7 +172,7 @@ Remember, we're still only producing a relocatable object file, not attempting t
   
 Let's try to reason through the *'Why'* before inspecting the ELF header.  
 
-- **The compiler required the declaration but not, neccessarily, the definition!!!**  
+- **The compiler requires the declaration but not, neccessarily, the definition!!!**  
 
 Let's establish the definition here:  
   
@@ -704,4 +704,620 @@ Notice that `objdump` currently displays `call 17`. This is because the displace
   
 **Calculating the relative displacement**  
   
-On x86-64, a relative `call` instruction specifies its destination relative to the address of the instruction immediately following it. 
+On x86-64, a relative `call` instruction specifies its destination relative to the address of the instruction immediately following it.  
+  
+Therefor, the displacement we need is:  
+
+$$
+\text{Displacement} = \text{Target address} - \text{Next instruction address}
+$$  
+  
+#### The relocation formula  
+  
+Our relocation entry specifies the relocation type `R_X86_64_PLT32`, which uses the following calculation:  
+  
+$$
+S+A-P
+$$  
+  
+|Variable|	Description|
+|:-|:-|
+|$S$|	Address of the PLT entry, or the function itself when the linker resolves the call directly.|
+|$A$|	Addend stored in the relocation entry.|
+|$P$|	Address of the location requiring relocation.|
+|||  
+  
+### 1.5.4 — Examining the relocation instruction  
+We've established that the linker will calculate the relative displacement using:
+  
+$$
+S+A-P
+$$  
+  
+Now we'll verify that calculation against the actual machine code produced by the linker.  
+  
+**Before linking:**  
+```asm
+12: e8 00 00 00 00    call 17 <main+0x17>
+        13: R_X86_64_PLT32 add(int, int)-0x4
+17: 90                nop
+```  
+  
+Our objective is to determine what values replace those four zero bytes and why.  
+  
+**Linking the object files:**
+```Bash
+g++ build/main.o build/add.o -o build/main_relocation
+```  
+  
+#### Examining the linked executable  
+Disassemble the `main()` function:  
+```Bash
+objdump -dC --disassemble=main build/main_relocation
+```
+
+**Output:**
+```asm
+
+build/main_relocation:     file format elf64-x86-64
+
+
+Disassembly of section .init:
+
+Disassembly of section .plt:
+
+Disassembly of section .plt.got:
+
+Disassembly of section .text:
+
+0000000000001129 <main>:
+    1129:       f3 0f 1e fa             endbr64 
+    112d:       55                      push   %rbp
+    112e:       48 89 e5                mov    %rsp,%rbp
+    1131:       be 0a 00 00 00          mov    $0xa,%esi
+    1136:       bf 05 00 00 00          mov    $0x5,%edi
+    113b:       e8 03 00 00 00          call   1143 <add(int, int)>
+    1140:       90                      nop
+    1141:       5d                      pop    %rbp
+    1142:       c3                      ret    
+
+Disassembly of section .fini:
+```  
+  
+**Obtian the address of the `add()` function:
+```Bash
+nm -nC build/main_relocation | grep 'add(int, int)'
+```  
+  
+From these outputs, we can obtain everything necessary to perform the relocation calculation manually.  
+  
+|**Variable**|	**Description	Where to obtain it**|
+|:-|:-|
+|$S$|	Address of add()	nm output|
+|$A$|	Addend (-4)	Original relocation entry|
+|$P$|	Address of the first byte of the displacement field	objdump output|
+|||  
+  
+> **Remember:** That $P$ is **the address of the displacement field, not the address of the `call` opcode or the next instruction.**  
+  
+#### Comparing the instructions before and after linking  
+**Before linking(`main.o`):**  
+```asm 
+12: e8 00 00 00 00    call 17 <main+0x17>
+        13: R_X86_64_PLT32 add(int, int)-0x4
+17: 90                nop
+```  
+  
+**After linking(main_relocation):**  
+```asm
+113b: e8 03 00 00 00    call 1143 <add(int, int)>
+1140: 90                nop
+```  
+  
+Notice that the linker has replaced `00 00 00 00` with `03 00 00 00`. 
+![Machine code before and after relocation](diagrams/relocation_before_after.svg)  
+  
+**Calculating the relocation value manually**  
+Our relocation formula for this directly resolved call is:  
+  
+$$
+S+A-P
+$$  
+  
+Substituting in, these values:  
+  
+$$
+\begin{aligned}
+S+A-P &= \texttt{0x1143}-4-\texttt{0x113c}\\
+      &= \texttt{0x1143}-\texttt{0x1140}\\
+      &= \boxed{\texttt{0x3}}
+\end{aligned}
+$$  
+  
+#### Encoding the displacement  
+The calculated displacement is represented as a signed 32-bit integer and stored in little-endian byte order.  
+  
+|Representation|	Value|
+|:-|:-|
+|Decimal|	3|
+|Hexadecimal (32-bit)|	0x00000003|
+|Little-endian byte order	03 00 00 00|
+|||  
+  
+This matches the machine code generated by our linker exactly:
+```asm
+113b: e8 03 00 00 00    call 1143 <add(int, int)>
+```  
+  
+We have now experimentally verified how the linker applied our relocation entry.  
+  
+#### **Review Question:**  
+  
+Now that we've completely examined this mechanism, we have all the information necessary to reason through a variation of our experiment.  
+  
+Suppose the linker had instead placed `add()` at address `0x1100`, while everything else remained unchanged.  
+  
+|**Variable**|	**Value**|
+|:-|:-|
+|$S$|	0x1100|
+|$A$|	-4|
+|$P$|	0x113c|
+|||  
+  
+What would the resulting displacement be, and what four bytes would the linker write into the `call` instruction?  
+  
+$$
+\begin{aligned}
+S+A-P &= \texttt{0x1100}-4-\texttt{0x113C}\\
+&=\texttt{0x1100}-\texttt{0x1140}\\
+&=-\texttt{0x40}
+\end{aligned}
+$$  
+  
+|**Representation**|	**Value**|
+|:-|:-|
+|Signed decimal|	-64|
+|Signed hexadecimal|	-0x40|
+|32-bit two's complement|	0xFFFFFFC0|
+|Little-endian byte order|	C0 FF FF FF|
+|||  
+  
+**The resulting instruction would be:**  
+```asm
+113b: e8 c0 ff ff ff    call 1100 <add(int, int)>
+```  
+  
+## 1.6 — Symbol Resolution  
+In our previous experiment, we examined how the linker applied a relocation using:  
+  
+$$
+S + A - P  
+$$  
+  
+$$
+OR
+$$  
+  
+$$
+L + A - P
+$$  
+  
+However, we already knew the value of $S$, the address of `add(int, int)`.  
+  
+Now we're going to examine **how the linker identifies the symbol definition associated with that relocation entry in the first place.**  
+  
+### 1.6.1 Examining the symbol table  
+A **symbol table** is a collection of records describing symbols defined or reference within an object file. These records provide information such as a symbol's name, value, size, type, binding, and associated section.  
+  
+The linker uses this information to associate undefined symbol references with their corresponding definitions.  
+  
+Recall our two source files:  
+  
+**main.cpp**
+```C++
+#include "numbers.h"
+
+int main()
+{
+    return add(5, 10);
+}
+```  
+  
+**add.cpp**
+```C++
+#include "numbers.h"
+
+int add(int a, int b)
+{
+    return a + b;
+}
+```  
+  
+When these translation units are compiled separately, their resulting object files contain different symbol table entries for `add(int, int)`.  
+```mermaid
+flowchart TD
+    subgraph M["main.o"]
+        A["Symbol table"]
+        A --> B["main() — Defined"]
+        A --> C["add(int, int) — Undefined"]
+    end
+
+    subgraph N["add.o"]
+        D["Symbol table"]
+        D --> E["add(int, int) — Defined"]
+    end
+
+    C -->|"Reference resolved by linker"| E
+```  
+  
+#### Displaying the symbol tables  
+We've previously used `nm` to inspect symbols. However, `readelf` provides a more detailed representation of the actual ELF symbol table.  
+  
+|**Program**|	**Option**|	**Long form**|	**Description**|
+|:-|:-|:-|:-|
+|`readelf`|	`-s`|	`--syms`|	Displays symbol table entries.|
+|`readelf`|	`-W`|	`--wide`|	Displays output in wide format.|
+|`readelf`|	`-C`|	`--demangle`|	Demangles symbol names.|
+|||||  
+  
+**Execute:**  
+```Bash
+readelf -sW build/main.o
+readelf -sW build/add.o
+```  
+  
+**Output(main.o):**
+```Bash
+
+Symbol table '.symtab' contains 5 entries:
+   Num:    Value          Size Type    Bind   Vis      Ndx Name
+     0: 0000000000000000     0 NOTYPE  LOCAL  DEFAULT  UND 
+     1: 0000000000000000     0 FILE    LOCAL  DEFAULT  ABS main.cpp
+     2: 0000000000000000     0 SECTION LOCAL  DEFAULT    1 .text
+     3: 0000000000000000    26 FUNC    GLOBAL DEFAULT    1 main
+     4: 0000000000000000     0 NOTYPE  GLOBAL DEFAULT  UND _Z3addii
+```  
+  
+**Output(add.o):**
+```Bash
+
+Symbol table '.symtab' contains 4 entries:
+   Num:    Value          Size Type    Bind   Vis      Ndx Name
+     0: 0000000000000000     0 NOTYPE  LOCAL  DEFAULT  UND 
+     1: 0000000000000000     0 FILE    LOCAL  DEFAULT  ABS add.cpp
+     2: 0000000000000000     0 SECTION LOCAL  DEFAULT    1 .text
+     3: 0000000000000000    24 FUNC    GLOBAL DEFAULT    1 _Z3addii
+```  
+  
+We are deliberately leaving the symbol names mangled for this experiment because we'll be examining the relationship between the symbol table and our relocation entry.  
+  
+Remember our original relocation entry:
+```text
+Offset            Info              Type
+0000000000000013  0000000400000004  R_X86_64_PLT32
+```  
+  
+The `Info` field encodes two pieces of information:  
+  
+|**Information**|	**Value**|
+|:-|:-|
+|Symbol table index|	`4`|
+|Relocation type|	`4`|
+|||  
+  
+Our first objective is to locate **symbol table entry number 4 within `main.o`** and examine the information it contains.  
+  
+Let's begin by examining the structure of a symbol table entry before investigating how the linker resolves the symbol.  
+  
+### 1.6.2 — Anatomy of a symbol table entry  
+Each row in `.symtab` represents an individual symbol table entry.  
+  
+|**Field**|	**Meaning**|
+|:-|:-|
+|Num|	Index of the entry within the symbol table.|
+|Value|	Value associated with the symbol. For a defined function in a relocatable object file, this is its offset within its section.|
+|Size|	Size associated with the symbol, in bytes.|
+|Type|	Classification of the symbol, such as a function, object, or section.|
+|Bind|	Determines the symbol's binding and how it participates in symbol resolution.|
+|Vis|	Controls the symbol's visibility to other components.|
+|Ndx|	Index of the section associated with the symbol, or a special value such as UND or ABS.|
+|Name|	Name associated with the symbol.|
+|||  
+  
+The ELF64 symbol structure  
+Just as a relocation entry is represented by an `Elf64_Rela` structure, an ELF64 symbol table entry is represented by an `Elf64_Sym` structure.  
+```C
+typedef struct {
+    Elf64_Word    st_name;
+    unsigned char st_info;
+    unsigned char st_other;
+    Elf64_Section st_shndx;
+    Elf64_Addr    st_value;
+    Elf64_Xword   st_size;
+} Elf64_Sym;
+```  
+  
+|**Structure member**|	**Size**|	**Corresponding `readelf` field**|
+|:-|-:|:-|
+|`st_name`|	4 bytes|	Name|
+|`st_info`|	1 byte|	Type and Bind|
+|`st_other`|	1 byte|	Vis|
+|`st_shndx`|	2 bytes|	Ndx|
+|`st_value`|	8 bytes|	Value|
+|`st_size`|	8 bytes|	Size|
+|**Total**|	**24 bytes**|	|
+||||  
+  
+Notice that `Num` isn't stored as a member of the structure. It is simply the entry's index within the symbol table.  
+  
+Also, `st_name` does not contain the symbol name itself. It contains an offset into the associated string table(`.strtab` in our object files).  
+  
+### 1.6.3 — Comparing difined and undefined symbols  
+Let's isolate the entries associated with `add(int, int)`.  
+  
+**main.o:**
+```text
+Num: Value            Size Type    Bind   Vis      Ndx Name
+  4: 0000000000000000    0 NOTYPE  GLOBAL DEFAULT  UND _Z3addii
+```  
+  
+**add.o:**
+```text
+Num: Value            Size Type    Bind   Vis      Ndx Name
+  3: 0000000000000000   24 FUNC    GLOBAL DEFAULT    1 _Z3addii
+```
+  
+Comparing the two entries:
+|**Field**|	**`main.o`**|	**`add.o`**|
+|:-|:-|:-|
+|Num|	4|	3|
+|Value|	`0x0`|	`0x0`|
+|Size|	0|	24|
+|Type|	`NOTYPE`|	`FUNC`|
+|Bind|	`GLOBAL`|	`GLOBAL`|
+|Vis|	`DEFAULT`|	`DEFAULT`|
+|Ndx|	`UND`|	`1`|
+|Name|	`_Z3addii`|	`_Z3addii`|
+||||  
+  
+There are several important differences here.  
+  
+**The `Ndx` field**  
+In `main.o`, the symbol has a section index of `UND`, meaning that the symbol is undefined within this object file.  
+  
+In `add.o`, the symbol has a section index of `1`, which corresponds to its `.text` section.  
+  
+**The `Value` field**  
+Both symbols have a value of `0x0`, but these values have different meanings.  
+- In `main.o`, the symbol is undefined, so its value does not identify a location.  
+- In `add.o`, the symbol is defined at offset `0x0` within `.text`.  
+  
+**A symbol value of zero does not necessarily indicate an undefined symbol.** We must also consider its section index.  
+  
+**The `Size` field**  
+In `add.o`, the function occupies 24 bytes of machine code. In `main.o`, the undefined symbol has no recorded size.  
+  
+We can verify the size and location of the function by disassembling `add.o`:
+```Bash
+objdump -dC build/add.o
+```  
+  
+**Output:**
+```text
+
+build/add.o:     file format elf64-x86-64
+
+
+Disassembly of section .text:
+
+0000000000000000 <add(int, int)>:
+   0:   f3 0f 1e fa             endbr64 
+   4:   55                      push   %rbp
+   5:   48 89 e5                mov    %rsp,%rbp
+   8:   89 7d fc                mov    %edi,-0x4(%rbp)
+   b:   89 75 f8                mov    %esi,-0x8(%rbp)
+   e:   8b 55 fc                mov    -0x4(%rbp),%edx
+  11:   8b 45 f8                mov    -0x8(%rbp),%eax
+  14:   01 d0                   add    %edx,%eax
+  16:   5d                      pop    %rbp
+  17:   c3                      ret  
+```  
+  
+### 1.6.4 — Connecting the relocation entry to the symbol table  
+Recall the relocation entry in `main.o`:
+```text
+Offset            Info              Type
+0000000000000013  0000000400000004  R_X86_64_PLT32
+```  
+  
+The upper 32 bits of `r_info` contain the symbol table index, while the lower 32 bits contain the relocation type.  
+![ELF64 r_info structure](diagrams/elf64_r_info_structure.svg)  
+  
+The relocation entry does not directly store the name `_Z3addii`. Instead, it references symbol table entry number 4, which provides the symbol name through the string table.  
+```mermaid
+flowchart TD
+    subgraph M["main.o"]
+        R[".rela.text"]
+        I["r_info: 0000000400000004"]
+        S[".symtab — Entry 4"]
+        T[".strtab — _Z3addii"]
+
+        R --> I
+        I -->|"Symbol index: 4"| S
+        S -->|"st_name"| T
+    end
+
+    subgraph A["add.o"]
+        D[".symtab — Entry 3"]
+        N[".strtab — _Z3addii"]
+
+        D -->|"st_name"| N
+    end
+
+    T -->|"Linker matches symbol names"| N
+```  
+This is the relationship between our relocation entry, symbol table, and string table.  
+  
+---  
+  
+#### Our next investigation  
+We've now encontered three ELF sections that work together:  
+  
+|**Section**|	**Responsibility**|
+|:-|:-|
+|`.rela.text`|	Describes the modifications required within `.text`.|
+|`.symtab`|	Contains records describing symbols.|
+|`.strtab`|	Stores the names associated with those symbols.|
+|||  
+  
+Let's inspect the string tables directly.  
+  
+|Option|	Long form|	Description|
+|:-|:-|:-|
+|-p|	--string-dump|	Displays the printable strings within a specified section.|
+|||  
+```Bash
+readelf -p .strtab build/main.o
+readelf -p .strtab build/add.o
+```
+  
+We'll examine these outputs to establish exactly where the symbol names are stored and how `st_name` references them.  
+  
+### 1.6.5 — Examining the string table(`.strtab`)  
+A **string table** is an ELF section containing a seqence of null-terminated character strings. Rather than storing symbol names directly within symbol tables entries, ELF stores offsets referencing strings within the associated string table.  
+  
+This is the purpose of the `st_name` member or the `Elf64_Sym` structure.  
+```C
+Elf64_Word st_name;
+```  
+  
+This member is a 4-byte unsigned integer representing a byte offset into the associated string table.  
+  
+#### **Comparing our string tables**  
+  
+**main.o:**  
+```text
+String dump of section '.strtab':
+  [     1]  main.cpp
+  [     a]  main
+  [     f]  _Z3addii
+```  
+  
+**add.o:**
+```text
+String dump of section '.strtab':
+  [     1]  add.cpp
+  [     9]  _Z3addii
+```  
+  
+The numbers enclosed in square brackets represent **hexadecimal byte offsets relative to the beginning of the string table**, not symbol table indices.  
+  
+|**String**|	**Offset in `main.o`**|	**Offset in `add.o`**|
+|:-|:-|:-|
+|`main.cpp`|	`0x01`|	—|
+|`add.cpp`|	—|`0x01`|
+|`main`|	`0x0A`|	—|
+|`_Z3addii`|	`0x0F`|	`0x09`|
+||||  
+  
+Notice that the same symbol name, `_Z3addii`, is stored at different offsets within the two string tables.  
+  
+#### Internal representation of a string table  
+Strings are stored as a consecutive bytes, with each string terminated by a null character(`\0`).  
+  
+The contents of `.strtab` in `main.o` can be represented as:
+```text
+\0main.cpp\0main\0_Z3addii\0
+```  
+  
+|**Starting offset**|	**Contents**|	**Size (including null terminator)**|
+|:-|:-|:-|
+|`0x00`|	`\0`|	1 byte|
+|`0x01`|	`main.cpp\0`|	9 bytes|
+|`0x0A`|	`main\0`|	5 bytes|
+|`0x0F`|	`_Z3addii\0`|	9 bytes|
+|   |**Total**|	**24 bytes**|  
+||||  
+  
+The first byte of the string table is reserved for a null character, allowing a string offset of zero to represent an empty string.  
+  
+#### Connecting `.symtab` and `.strtab`  
+We can now extablish the values of `st_name` for our two symbol table entries associated with `add(int, int)`.  
+  
+|**Field**|	**`main.o`**|	**`add.o`**|
+|:-|:-|:-|
+|Symbol table index|	`4`|	`3`|
+|`st_name`|	`0x0F`|	`0x09`|
+|Referenced string|	`_Z3addii`|	`_Z3addii`|
+|Binding|	`GLOBAL`|	`GLOBAL`|
+|Section index|	`UND`|	`1`|
+||||  
+  
+```mermaid 
+flowchart TD
+    subgraph M["main.o"]
+        A[".symtab — Entry 4"]
+        B["st_name = 0x0F"]
+        C[".strtab at offset 0x0F"]
+        D["_Z3addii"]
+
+        A --> B --> C --> D
+    end
+
+    subgraph N["add.o"]
+        E[".symtab — Entry 3"]
+        F["st_name = 0x09"]
+        G[".strtab at offset 0x09"]
+        H["_Z3addii"]
+
+        E --> F --> G --> H
+    end
+
+    D <-->|"Matching symbol names"| H
+```  
+  
+Neither the symbol table indices nor the string table offsets need to match between object files. They are meaningful with their respaective files.  
+  
+The linker resolves our undefined symbol by finding an eligible definition with the matching symbol name.  
+  
+### 1.6.6 — Examining the raw contents of a string table  
+So far, we've examined a human-readable representation of our string tables. We can also inspect their actual binary contents.  
+  
+|**Option**|	**Long form**|	**Description**|
+|:-|:-|:-|
+|`-p`|	`--string-dump`|	Displays printable strings within a specified section.|
+|`-x`|	`--hex-dump`|	Displays the contents of a specified section in hexadecimal.|
+||||  
+  
+**Execute:**
+```Bash
+readelf -x .strtab build/main.o
+readelf -x .strtab build/add.o
+```  
+  
+**Output(main.o):**
+```text
+Hex dump of section '.strtab':
+  0x00000000 006d6169 6e2e6370 70006d61 696e005f .main.cpp.main._
+  0x00000010 5a336164 64696900                   Z3addii.
+```  
+  
+**Output(add.o):**
+```text
+Hex dump of section '.strtab':
+  0x00000000 00616464 2e637070 005f5a33 61646469 .add.cpp._Z3addi
+  0x00000010 6900 
+```  
+  
+This will allow us to examine the individual characters, their byte offsets, and the null terminators.  
+  
+We've now encountered three different kinds of offsets, and it's worth keeping their purposes distinct:  
+  
+|Structure member|	What it references|
+|:-|:-|
+|`r_offset`| A location requiring relocation within the target section of a relocatable object file.|
+|`r_info` (upper 32 bits)|	An entry index within the associated symbol table.|
+|`st_name`|	A byte offset within the associated string table.|
+|||  
+  
+These form the chain of references that allows the linker to connect an unresolved machine instruction to its corresponding symbol definition.  
